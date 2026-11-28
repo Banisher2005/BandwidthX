@@ -27,7 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigate,
 }) => {
   return (
-    <header className="h-16 border-b border-glass-border bg-background/50 backdrop-blur-md px-6 flex items-center justify-between z-10 select-none shrink-0">
+    <header className="h-16 border-b border-glass-border bg-background px-6 flex items-center justify-between z-10 select-none shrink-0">
       {/* Left: Active Interface & Adapter Info */}
       <div className="flex items-center space-x-3">
         <div className="flex items-center space-x-2 px-3 py-1.5 rounded-xl glass-card text-xs">
@@ -42,7 +42,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Exclusive mode active alert */}
         {exclusiveState.is_active && (
-          <div className="flex items-center space-x-2 px-3 py-1 rounded-xl bg-status-danger/15 border border-status-danger/40 text-status-danger text-xs font-semibold animate-pulse">
+          <div className="flex items-center space-x-2 px-3 py-1 rounded-xl bg-status-danger/15 border border-status-danger/40 text-status-danger text-xs font-semibold">
             <span className="w-2 h-2 rounded-full bg-status-danger"></span>
             <span>EXCLUSIVE: {exclusiveState.target_app_name}</span>
           </div>
@@ -53,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center space-x-2.5">
         {/* Service connection badge */}
         <div className="flex items-center space-x-2 px-3 py-1.5 rounded-xl glass-card text-xs">
-          <CircleDot className={`w-3 h-3 ${serviceStatus.is_running ? 'text-accent-primary animate-pulse' : 'text-status-danger'}`} />
+          <CircleDot className={`w-3 h-3 ${serviceStatus.is_running ? 'text-accent-primary' : 'text-status-danger'}`} />
           <span className="text-content-secondary text-[11px] font-medium">
             {serviceStatus.is_running ? 'WFP Service Running' : 'Service Offline'}
           </span>

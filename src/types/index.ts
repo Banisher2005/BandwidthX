@@ -76,6 +76,28 @@ export interface ExclusiveModeState {
   last_error: string | null;
 }
 
+export interface NetworkAdapterInfo {
+  luid: number;
+  alias: string;
+  description: string;
+  adapter_type: string;
+  is_virtual: boolean;
+  is_connected: boolean;
+  in_octets: number;
+  out_octets: number;
+}
+
+export interface TelemetrySnapshotPayload {
+  stats: GlobalNetworkStats;
+  smoothed_download_bps: number;
+  smoothed_upload_bps: number;
+  processes: ProcessNetworkInfo[];
+  exclusive_state: ExclusiveModeState;
+  service_status: ServiceStatus;
+  rules: NetworkRule[];
+  telemetry_source: string;
+}
+
 export interface ServiceStatus {
   is_running: boolean;
   is_elevated: boolean;

@@ -62,9 +62,9 @@ export const ExclusiveModePage: React.FC<ExclusiveModePageProps> = ({
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       {/* 1. Master Hero Banner */}
-      <div className={`p-6 rounded-2xl border transition-all duration-300 ${
+      <div className={`p-6 rounded-2xl border transition-colors duration-150 ${
         exclusiveState.is_active 
-          ? 'bg-status-danger/10 border-status-danger/40 shadow-2xl shadow-status-danger/10 backdrop-blur-xl' 
+          ? 'bg-status-danger/10 border-status-danger/40 shadow-lg' 
           : 'glass-card border-glass-border'
       }`}>
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">
@@ -75,7 +75,7 @@ export const ExclusiveModePage: React.FC<ExclusiveModePageProps> = ({
                   ? 'bg-status-danger/20 text-status-danger border border-status-danger/40' 
                   : 'bg-white/[0.04] text-content-secondary border border-glass-border'
               }`}>
-                <span className={`w-2 h-2 rounded-full ${exclusiveState.is_active ? 'bg-status-danger animate-pulse' : 'bg-content-muted'}`} />
+                <span className={`w-2 h-2 rounded-full ${exclusiveState.is_active ? 'bg-status-danger' : 'bg-content-muted'}`} />
                 {exclusiveState.is_active ? 'EXCLUSIVE MODE ACTIVE' : 'NORMAL NETWORK MODE'}
               </span>
               {serviceStatus.is_elevated && (

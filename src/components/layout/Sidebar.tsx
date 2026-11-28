@@ -47,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Exclusive Mode', 
       icon: Zap,
       badge: exclusiveActive ? 'ACTIVE' : undefined,
-      badgeColor: 'bg-status-danger text-background font-bold animate-pulse',
+      badgeColor: 'bg-status-danger text-background font-bold',
     },
     { 
       id: 'settings' as PageType, 
@@ -57,7 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside className="w-64 border-r border-glass-border bg-background/80 backdrop-blur-xl flex flex-col justify-between p-4 select-none shrink-0 z-20">
+    <aside className="w-64 border-r border-glass-border bg-background-secondary flex flex-col justify-between p-4 select-none shrink-0 z-20">
       <div className="space-y-6">
         {/* App Title Brand */}
         <div className="px-3 pt-2">

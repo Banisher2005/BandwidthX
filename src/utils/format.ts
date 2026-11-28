@@ -20,6 +20,44 @@ export function formatSpeed(bytesPerSec: number, decimals = 1): string {
   return `${val} ${sizes[i] || 'GB/s'}`;
 }
 
+const SPEED_UNITS = ['B/s', 'KB/s', 'MB/s', 'GB/s'] as const;
+
+/**
+ * Formats throughput with a 15% hysteresis band around 1024 boundaries
+ * so readouts hovering near a threshold do not flicker between units.
+ */
+export function formatSpeedWithHysteresis(
+  bytesPerSec: number,
+  prevUnitIndex: number,
+  decimals = 1
+): { text: string; value: string; unit: string; unitIndex: number } {
+  if (bytesPerSec <= 0 || isNaN(bytesPerSec)) {
+    return { text: '0 B/s', value: '0', unit: 'B/s', unitIndex: 0 };
+  }
+
+  const k = 1024;
+  let unitIndex = Math.max(0, Math.min(prevUnitIndex, SPEED_UNITS.length - 1));
+
+  if (prevUnitIndex < 0) {
+    unitIndex = Math.max(0, Math.min(Math.floor(Math.log(bytesPerSec) / Math.log(k)), SPEED_UNITS.length - 1));
+  } else {
+    // Step up only if >= 1.15 * next threshold
+    while (unitIndex < SPEED_UNITS.length - 1 && bytesPerSec >= 1.15 * Math.pow(k, unitIndex + 1)) {
+      unitIndex++;
+    }
+    // Step down only if < 0.85 * current threshold
+    while (unitIndex > 0 && bytesPerSec < 0.85 * Math.pow(k, unitIndex)) {
+      unitIndex--;
+    }
+  }
+
+  const dm = decimals < 0 ? 0 : decimals;
+  const scaled = bytesPerSec / Math.pow(k, unitIndex);
+  const value = unitIndex === 0 ? Math.round(scaled).toString() : scaled.toFixed(dm);
+  const unit = SPEED_UNITS[unitIndex];
+  return { text: `${value} ${unit}`, value, unit, unitIndex };
+}
+
 export function formatBitsSpeed(bytesPerSec: number, decimals = 1): string {
   const bits = bytesPerSec * 8;
   if (bits <= 0 || isNaN(bits)) return '0 bps';

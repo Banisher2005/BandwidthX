@@ -289,7 +289,7 @@ export const WindowsServicesPage: React.FC<WindowsServicesPageProps> = ({
                         <span className={`inline-flex items-center space-x-1.5 font-medium ${
                           isRunning ? 'text-accent-primary' : 'text-content-muted'
                         }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${isRunning ? 'bg-accent-primary animate-pulse' : 'bg-content-muted'}`}></span>
+                          <span className={`w-1.5 h-1.5 rounded-full ${isRunning ? 'bg-accent-primary' : 'bg-content-muted'}`}></span>
                           <span>{s.status}</span>
                         </span>
                       </td>
@@ -362,8 +362,8 @@ export const WindowsServicesPage: React.FC<WindowsServicesPageProps> = ({
 
       {/* Service Details Drawer / Modal */}
       {selectedService && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md">
-          <div className="max-w-lg w-full rounded-3xl glass-panel-elevated p-6 border border-white/10 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/90">
+          <div className="max-w-lg w-full rounded-3xl glass-panel-elevated p-6 border border-white/10 shadow-2xl space-y-5">
             <div className="flex items-start justify-between">
               <div>
                 <div className="flex items-center space-x-2">

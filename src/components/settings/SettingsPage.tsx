@@ -1,20 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Settings, 
   ShieldCheck, 
   AlertTriangle, 
   RotateCcw, 
   Cpu, 
-  HardDrive, 
   Monitor,
-  Activity,
   Globe,
   Save,
   CheckCircle2,
-  Trash2,
-  Server
+  Server,
+  Network
 } from 'lucide-react';
-import { AppSettings, ServiceStatus } from '../../types';
+import { AppSettings, NetworkAdapterInfo, ServiceStatus } from '../../types';
+import { api } from '../../services/api';
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -30,11 +29,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   serviceStatus,
   onUpdateSettings,
   onEmergencyRestore,
-  onResetDatabase,
   onNotification,
 }) => {
   const [localSettings, setLocalSettings] = useState<AppSettings>(settings);
   const [isSaved, setIsSaved] = useState(false);
+  const [adapters, setAdapters] = useState<NetworkAdapterInfo[]>([]);
+  const [showVirtualAdapters, setShowVirtualAdapters] = useState(false);
+
+  useEffect(() => {
+    setLocalSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    api.listNetworkAdapters().then(setAdapters).catch(console.error);
+  }, []);
+
+  const visibleAdapters = adapters.filter((a) => showVirtualAdapters || !a.is_virtual);
 
   const handleSave = () => {
     onUpdateSettings(localSettings);
@@ -118,6 +128,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </h3>
 
         <div className="space-y-4 text-xs">
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-content-secondary font-medium flex items-center gap-1.5">
+                <Network className="w-3.5 h-3.5 text-accent-secondary" />
+                <span>Monitored Network Interface</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-content-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showVirtualAdapters}
+                  onChange={(e) => setShowVirtualAdapters(e.target.checked)}
+                  className="rounded border-glass-border accent-accent-primary"
+                />
+                <span>Show virtual / VPN adapters</span>
+              </label>
+            </div>
+            <select
+              value={localSettings.selected_adapter || 'Auto-detect active'}
+              onChange={(e) => setLocalSettings({ ...localSettings, selected_adapter: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl bg-background/80 border border-glass-border text-xs text-content-primary focus:outline-none focus:border-accent-primary cursor-pointer"
+            >
+              <option value="Auto-detect active">Auto-detect active physical adapter (Recommended)</option>
+              {visibleAdapters.map((a) => (
+                <option key={a.luid} value={a.alias || String(a.luid)}>
+                  {a.alias || a.description} ({a.adapter_type}{a.is_virtual ? ' • Virtual' : ''}{a.is_connected ? '' : ' • Disconnected'})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-content-muted mt-1">
+              Virtual adapters (Hyper-V, WSL, VPN tunnels) are excluded in auto-detect mode to prevent double-counting.
+            </p>
+          </div>
+
           <div>
             <label className="block text-content-secondary font-medium mb-1.5">
               Speed Test CDN Endpoint

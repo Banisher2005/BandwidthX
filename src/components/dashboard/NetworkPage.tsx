@@ -1,41 +1,48 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Play, 
-  Square, 
-  RotateCw, 
-  ArrowDown, 
-  ArrowUp, 
-  Activity, 
-  Wifi, 
-  Clock, 
-  Server,
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Play,
+  Square,
+  RotateCw,
+  ArrowDown,
+  ArrowUp,
+  Activity,
+  Clock,
   Zap,
-  Globe
+  Globe,
 } from 'lucide-react';
-import { 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  Tooltip, 
-  ResponsiveContainer 
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
 } from 'recharts';
-import { 
-  GlobalNetworkStats, 
-  TrafficHistoryPoint, 
-  SpeedTestProgress 
+import {
+  GlobalNetworkStats,
+  TrafficHistoryPoint,
+  SpeedTestProgress,
 } from '../../types';
 import { api } from '../../services/api';
-import { formatBytes, formatSpeed, formatBitsSpeedParts } from '../../utils/format';
+import {
+  formatBytes,
+  formatSpeed,
+  formatSpeedWithHysteresis,
+  formatBitsSpeedParts,
+} from '../../utils/format';
 
 interface NetworkPageProps {
   stats: GlobalNetworkStats;
+  smoothedDownloadBps?: number;
+  smoothedUploadBps?: number;
   history: TrafficHistoryPoint[];
   speedTestEndpoint?: string;
 }
 
 export const NetworkPage: React.FC<NetworkPageProps> = ({
   stats,
+  smoothedDownloadBps,
+  smoothedUploadBps,
   history,
   speedTestEndpoint,
 }) => {
@@ -55,8 +62,10 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   });
 
   const [testActive, setTestActive] = useState(false);
+  const downUnitRef = useRef(-1);
+  const upUnitRef = useRef(-1);
 
-  // Poll speed test progress when active
+  // Poll speed test progress only while user-initiated test is running
   useEffect(() => {
     let timer: ReturnType<typeof setInterval>;
     if (testActive) {
@@ -64,7 +73,12 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         try {
           const prog = await api.getSpeedTestProgress();
           setSpeedTest(prog);
-          if (!prog.is_running && prog.phase !== 'latency' && prog.phase !== 'download' && prog.phase !== 'upload') {
+          if (
+            !prog.is_running &&
+            prog.phase !== 'latency' &&
+            prog.phase !== 'download' &&
+            prog.phase !== 'upload'
+          ) {
             setTestActive(false);
           }
         } catch (e) {
@@ -80,7 +94,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     try {
       const initial = await api.startSpeedTest(speedTestEndpoint);
       setSpeedTest(initial);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Speed test error:', err);
       setTestActive(false);
     }
@@ -95,32 +109,38 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     }
   };
 
-  // Format dominant download display
   const isTesting = speedTest.is_running;
-  const currentSpeedValue = isTesting && speedTest.phase === 'download'
-    ? speedTest.current_throughput_bps
-    : speedTest.download_speed_bps;
+  const currentSpeedValue =
+    isTesting && speedTest.phase === 'download'
+      ? speedTest.current_throughput_bps
+      : speedTest.download_speed_bps;
 
   const downloadParts = formatBitsSpeedParts(currentSpeedValue);
   const uploadParts = formatBitsSpeedParts(speedTest.upload_speed_bps);
 
+  // Use EMA-smoothed speeds + unit hysteresis for stable headline telemetry
+  const displayDownBps = smoothedDownloadBps ?? stats.download_speed_bps;
+  const displayUpBps = smoothedUploadBps ?? stats.upload_speed_bps;
+  const formattedDown = formatSpeedWithHysteresis(displayDownBps, downUnitRef.current);
+  downUnitRef.current = formattedDown.unitIndex;
+  const formattedUp = formatSpeedWithHysteresis(displayUpBps, upUnitRef.current);
+  upUnitRef.current = formattedUp.unitIndex;
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-10">
-      {/* ----------------------------------------------------------------- */}
-      {/* 1. CENTRAL SPEED-TEST PANEL (Fast.com-Style Hero Experience)      */}
-      {/* ----------------------------------------------------------------- */}
-      <div className="relative overflow-hidden rounded-3xl glass-panel-elevated p-8 md:p-12 border border-white/10 shadow-2xl text-center">
-        {/* Subtle radial glow background */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-accent-primary/10 rounded-full blur-3xl pointer-events-none"></div>
-
-        {/* Header label & Endpoint info */}
-        <div className="relative z-10 flex flex-col items-center justify-center space-y-1.5 mb-6">
+      {/* 1. Speed Test Panel */}
+      <div className="relative overflow-hidden rounded-3xl glass-panel-elevated p-8 md:p-10 border border-white/10 shadow-lg text-center">
+        <div className="flex flex-col items-center justify-center space-y-1.5 mb-6">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/10 text-xs text-content-secondary">
             <Globe className="w-3.5 h-3.5 text-accent-secondary" />
             <span>{speedTest.server_name || 'Cloudflare Edge CDN'}</span>
             {speedTest.timestamp && (
               <span className="text-content-muted">
-                • Tested {new Date(speedTest.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                • Tested{' '}
+                {new Date(speedTest.timestamp).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
               </span>
             )}
           </div>
@@ -129,20 +149,20 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
           </h2>
         </div>
 
-        {/* DOMINANT DOWNLOAD SPEED DISPLAY */}
-        <div className="relative z-10 my-4 flex flex-col items-center justify-center">
-          <div className="flex items-baseline justify-center space-x-3 select-none">
-            <span className="text-7xl md:text-9xl font-black tracking-tighter text-content-primary transition-all duration-150">
+        {/* Dominant Download Speed */}
+        <div className="my-4 flex flex-col items-center justify-center">
+          <div className="flex items-baseline justify-center space-x-3 select-none tabular-nums">
+            <span className="text-7xl md:text-8xl font-black tracking-tighter text-content-primary font-mono tabular-nums">
               {downloadParts.value}
             </span>
-            <span className="text-2xl md:text-4xl font-bold font-mono text-accent-primary">
+            <span className="text-2xl md:text-3xl font-bold font-mono text-accent-primary">
               {downloadParts.unit}
             </span>
           </div>
 
           <div className="mt-1 text-xs font-mono text-content-muted uppercase tracking-wider">
             {isTesting ? (
-              <span className="text-accent-secondary animate-pulse font-semibold">
+              <span className="text-accent-secondary font-semibold">
                 Measuring {speedTest.phase}...
               </span>
             ) : (
@@ -151,72 +171,66 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
           </div>
         </div>
 
-        {/* Progress Bar (when testing) */}
         {isTesting && (
-          <div className="relative z-10 w-full max-w-md mx-auto my-6">
+          <div className="w-full max-w-md mx-auto my-6">
             <div className="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
-              <div 
-                className="h-full bg-gradient-to-r from-accent-primary to-accent-secondary transition-all duration-200 rounded-full"
+              <div
+                className="h-full bg-accent-primary transition-all duration-150 rounded-full"
                 style={{ width: `${Math.max(5, speedTest.progress_percent)}%` }}
               ></div>
             </div>
-            <div className="flex justify-between text-[11px] font-mono text-content-muted mt-2">
+            <div className="flex justify-between text-[11px] font-mono text-content-muted mt-2 tabular-nums">
               <span className="capitalize">Phase: {speedTest.phase}</span>
               <span>{speedTest.progress_percent}%</span>
             </div>
           </div>
         )}
 
-        {/* ERROR MESSAGE IF ANY */}
         {speedTest.error_message && (
-          <div className="relative z-10 max-w-md mx-auto my-4 p-3 rounded-xl bg-status-danger/10 border border-status-danger/30 text-status-danger text-xs text-left">
+          <div className="max-w-md mx-auto my-4 p-3 rounded-xl bg-status-danger/10 border border-status-danger/30 text-status-danger text-xs text-left">
             <p className="font-semibold mb-0.5">Speed Test Notice:</p>
             <p className="opacity-90">{speedTest.error_message}</p>
           </div>
         )}
 
-        {/* SECONDARY METRICS: Upload, Latency, Jitter */}
-        <div className="relative z-10 grid grid-cols-3 gap-4 max-w-lg mx-auto my-8">
-          {/* Upload */}
+        <div className="grid grid-cols-3 gap-4 max-w-lg mx-auto my-8">
           <div className="p-3.5 rounded-2xl glass-card flex flex-col items-center justify-center">
             <div className="flex items-center space-x-1 text-content-secondary text-[11px] font-medium mb-1">
               <ArrowUp className="w-3.5 h-3.5 text-accent-secondary" />
               <span>UPLOAD</span>
             </div>
-            <div className="text-lg md:text-xl font-bold font-mono text-content-primary">
-              {uploadParts.value} <span className="text-xs font-normal text-content-secondary">{uploadParts.unit}</span>
+            <div className="text-lg md:text-xl font-bold font-mono text-content-primary tabular-nums">
+              {uploadParts.value}{' '}
+              <span className="text-xs font-normal text-content-secondary">{uploadParts.unit}</span>
             </div>
           </div>
 
-          {/* Latency */}
           <div className="p-3.5 rounded-2xl glass-card flex flex-col items-center justify-center">
             <div className="flex items-center space-x-1 text-content-secondary text-[11px] font-medium mb-1">
               <Activity className="w-3.5 h-3.5 text-accent-primary" />
               <span>LATENCY</span>
             </div>
-            <div className="text-lg md:text-xl font-bold font-mono text-content-primary">
+            <div className="text-lg md:text-xl font-bold font-mono text-content-primary tabular-nums">
               {speedTest.ping_ms > 0 ? `${speedTest.ping_ms} ms` : '—'}
             </div>
           </div>
 
-          {/* Jitter */}
           <div className="p-3.5 rounded-2xl glass-card flex flex-col items-center justify-center">
             <div className="flex items-center space-x-1 text-content-secondary text-[11px] font-medium mb-1">
               <Clock className="w-3.5 h-3.5 text-status-warning" />
               <span>JITTER</span>
             </div>
-            <div className="text-lg md:text-xl font-bold font-mono text-content-primary">
+            <div className="text-lg md:text-xl font-bold font-mono text-content-primary tabular-nums">
               {speedTest.jitter_ms > 0 ? `${speedTest.jitter_ms} ms` : '—'}
             </div>
           </div>
         </div>
 
-        {/* ACTION BUTTONS: Start, Cancel, Rerun */}
-        <div className="relative z-10 flex items-center justify-center space-x-4">
+        <div className="flex items-center justify-center space-x-4">
           {!isTesting ? (
             <button
               onClick={handleStartTest}
-              className="flex items-center space-x-2 px-8 py-3.5 rounded-2xl bg-gradient-to-r from-accent-primary to-accent-secondary text-background font-bold text-sm shadow-lg shadow-accent-primary/20 hover:opacity-95 transition-all transform hover:scale-[1.02] active:scale-[0.98]"
+              className="flex items-center space-x-2 px-8 py-3 rounded-xl bg-accent-primary hover:bg-accent-primary/90 text-background font-bold text-sm transition-colors"
             >
               {speedTest.phase === 'completed' ? (
                 <>
@@ -233,7 +247,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
           ) : (
             <button
               onClick={handleCancelTest}
-              className="flex items-center space-x-2 px-8 py-3.5 rounded-2xl bg-status-danger/20 hover:bg-status-danger/30 border border-status-danger/40 text-status-danger font-semibold text-sm transition-all"
+              className="flex items-center space-x-2 px-8 py-3 rounded-xl bg-status-danger/20 hover:bg-status-danger/30 border border-status-danger/40 text-status-danger font-semibold text-sm transition-colors"
             >
               <Square className="w-4 h-4 fill-status-danger" />
               <span>Cancel Test</span>
@@ -242,21 +256,21 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         </div>
       </div>
 
-      {/* ----------------------------------------------------------------- */}
-      {/* 2. ALWAYS-ON REAL-TIME NETWORK MONITOR (Independent of Speed Test) */}
-      {/* ----------------------------------------------------------------- */}
+      {/* 2. Always-On Live Network Monitor */}
       <div className="rounded-3xl glass-card p-6 md:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center space-x-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-accent-primary animate-pulse"></span>
-              <h3 className="text-base font-semibold text-content-primary">Live Adapter Telemetry</h3>
+              <span className="w-2.5 h-2.5 rounded-full bg-accent-primary"></span>
+              <h3 className="text-base font-semibold text-content-primary">
+                Live Adapter Telemetry
+              </h3>
             </div>
             <p className="text-xs text-content-secondary mt-0.5">
               Continuous live throughput from Windows IP Helper ({stats.adapter_name})
             </p>
           </div>
-          <div className="flex items-center space-x-3 text-xs font-mono text-content-secondary">
+          <div className="flex items-center space-x-3 text-xs font-mono text-content-secondary tabular-nums">
             <span className="px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/[0.08]">
               {stats.active_connections} Sockets
             </span>
@@ -266,54 +280,49 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
           </div>
         </div>
 
-        {/* 4 Primary Stats Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {/* Current Download Rate */}
           <div className="p-4 rounded-2xl bg-white/[0.025] border border-white/[0.06]">
             <div className="flex items-center justify-between text-xs text-content-secondary mb-1.5">
               <span className="font-medium">Current In</span>
               <ArrowDown className="w-3.5 h-3.5 text-accent-primary" />
             </div>
-            <div className="text-xl md:text-2xl font-bold font-mono text-accent-primary">
-              {formatSpeed(stats.download_speed_bps)}
+            <div className="text-xl md:text-2xl font-bold font-mono text-accent-primary tabular-nums">
+              {formattedDown.text}
             </div>
           </div>
 
-          {/* Current Upload Rate */}
           <div className="p-4 rounded-2xl bg-white/[0.025] border border-white/[0.06]">
             <div className="flex items-center justify-between text-xs text-content-secondary mb-1.5">
               <span className="font-medium">Current Out</span>
               <ArrowUp className="w-3.5 h-3.5 text-accent-secondary" />
             </div>
-            <div className="text-xl md:text-2xl font-bold font-mono text-accent-secondary">
-              {formatSpeed(stats.upload_speed_bps)}
+            <div className="text-xl md:text-2xl font-bold font-mono text-accent-secondary tabular-nums">
+              {formattedUp.text}
             </div>
           </div>
 
-          {/* Total Downloaded */}
           <div className="p-4 rounded-2xl bg-white/[0.025] border border-white/[0.06]">
             <div className="flex items-center justify-between text-xs text-content-secondary mb-1.5">
               <span className="font-medium">Total Inbound</span>
               <Zap className="w-3.5 h-3.5 text-content-muted" />
             </div>
-            <div className="text-xl md:text-2xl font-bold font-mono text-content-primary">
+            <div className="text-xl md:text-2xl font-bold font-mono text-content-primary tabular-nums">
               {formatBytes(stats.total_download_bytes)}
             </div>
           </div>
 
-          {/* Total Uploaded */}
           <div className="p-4 rounded-2xl bg-white/[0.025] border border-white/[0.06]">
             <div className="flex items-center justify-between text-xs text-content-secondary mb-1.5">
               <span className="font-medium">Total Outbound</span>
               <Zap className="w-3.5 h-3.5 text-content-muted" />
             </div>
-            <div className="text-xl md:text-2xl font-bold font-mono text-content-primary">
+            <div className="text-xl md:text-2xl font-bold font-mono text-content-primary tabular-nums">
               {formatBytes(stats.total_upload_bytes)}
             </div>
           </div>
         </div>
 
-        {/* Rolling 60s Telemetry Waveform */}
+        {/* Rolling 60s Telemetry Waveform (Raw values) */}
         <div className="pt-2">
           <div className="flex items-center justify-between text-xs text-content-muted mb-2 font-mono">
             <span>60-Second Real-Time Network Activity</span>
@@ -342,47 +351,50 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                     <stop offset="95%" stopColor="#57C7B5" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <XAxis 
-                  dataKey="time" 
-                  stroke="#5F6F7E" 
-                  fontSize={10} 
-                  tickLine={false} 
-                  axisLine={false} 
+                <XAxis
+                  dataKey="time"
+                  stroke="#5F6F7E"
+                  fontSize={10}
+                  tickLine={false}
+                  axisLine={false}
                   interval={14}
                 />
-                <YAxis 
-                  stroke="#5F6F7E" 
-                  fontSize={10} 
-                  tickLine={false} 
+                <YAxis
+                  stroke="#5F6F7E"
+                  fontSize={10}
+                  tickLine={false}
                   axisLine={false}
-                  tickFormatter={(val) => formatSpeed(val, 0)}
+                  tickFormatter={(val: number) => formatSpeed(val, 0)}
                 />
-                <Tooltip 
-                  contentStyle={{ 
-                    backgroundColor: '#101820', 
-                    borderColor: 'rgba(255,255,255,0.1)', 
-                    borderRadius: '1rem',
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#101820',
+                    borderColor: 'rgba(255,255,255,0.1)',
+                    borderRadius: '0.75rem',
                     fontSize: '11px',
                     fontFamily: 'monospace',
                   }}
-                  formatter={(value: any) => [formatSpeed(Number(value) || 0), 'Throughput']}
+                  formatter={(value: number | string | Array<number | string>) => [
+                    formatSpeed(Number(value) || 0),
+                    'Throughput',
+                  ]}
                 />
-                <Area 
-                  type="monotone" 
-                  dataKey="download" 
-                  stroke="#91DB79" 
+                <Area
+                  type="monotone"
+                  dataKey="rawDownload"
+                  stroke="#91DB79"
                   strokeWidth={2}
-                  fillOpacity={1} 
-                  fill="url(#downloadGrad)" 
+                  fillOpacity={1}
+                  fill="url(#downloadGrad)"
                   isAnimationActive={false}
                 />
-                <Area 
-                  type="monotone" 
-                  dataKey="upload" 
-                  stroke="#57C7B5" 
+                <Area
+                  type="monotone"
+                  dataKey="rawUpload"
+                  stroke="#57C7B5"
                   strokeWidth={1.5}
-                  fillOpacity={1} 
-                  fill="url(#uploadGrad)" 
+                  fillOpacity={1}
+                  fill="url(#uploadGrad)"
                   isAnimationActive={false}
                 />
               </AreaChart>

@@ -1,15 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  PageType, 
-  GlobalNetworkStats, 
-  ProcessNetworkInfo, 
-  ExclusiveModeState, 
-  ServiceStatus, 
-  NetworkRule, 
+import { useState, useEffect, useCallback } from 'react';
+import {
+  PageType,
+  GlobalNetworkStats,
+  ProcessNetworkInfo,
+  ExclusiveModeState,
+  ServiceStatus,
+  NetworkRule,
   AppSettings,
-  TrafficHistoryPoint 
+  TrafficHistoryPoint,
+  TelemetrySnapshotPayload,
 } from './types';
-import { api } from './services/api';
+import { api, isTauriEnvironment } from './services/api';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { StatusBar } from './components/layout/StatusBar';
@@ -19,9 +20,15 @@ import { WindowsServicesPage } from './components/services/WindowsServicesPage';
 import { ExclusiveModePage } from './components/exclusive/ExclusiveModePage';
 import { SettingsPage } from './components/settings/SettingsPage';
 
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  return 'Operation failed';
+}
+
 export function App() {
   const [currentPage, setCurrentPage] = useState<PageType>('network');
-  const [isMonitoring] = useState(true);
+  const [isMonitoring, setIsMonitoring] = useState(true);
   const [notification, setNotification] = useState<string | null>(null);
 
   // Core Global Telemetry State
@@ -37,6 +44,7 @@ export function App() {
     is_connected: false,
   });
 
+  const [smoothedSpeeds, setSmoothedSpeeds] = useState({ down: 0, up: 0 });
   const [processes, setProcesses] = useState<ProcessNetworkInfo[]>([]);
   const [exclusiveState, setExclusiveState] = useState<ExclusiveModeState>({
     is_active: false,
@@ -68,11 +76,11 @@ export function App() {
     data_retention_days: 30,
     selected_adapter: 'Auto-detect active',
     notifications_enabled: true,
-    theme: 'charcoal-dark',
+    theme: 'system',
     fail_safe_timeout_seconds: 30,
   });
 
-  // 60-second rolling history buffer
+  // 60-second rolling history buffer (raw unsmoothed values)
   const [history, setHistory] = useState<TrafficHistoryPoint[]>(() => {
     const initial: TrafficHistoryPoint[] = [];
     const now = new Date();
@@ -89,59 +97,90 @@ export function App() {
     return initial;
   });
 
-  const showNotification = (msg: string) => {
+  const showNotification = useCallback((msg: string) => {
     setNotification(msg);
     setTimeout(() => setNotification(null), 4000);
-  };
+  }, []);
 
-  // Telemetry fetcher
-  const refreshTelemetry = async () => {
+  const applySnapshot = useCallback((payload: TelemetrySnapshotPayload) => {
+    setStats(payload.stats);
+    setSmoothedSpeeds({
+      down: payload.smoothed_download_bps,
+      up: payload.smoothed_upload_bps,
+    });
+    setProcesses(payload.processes);
+    setExclusiveState(payload.exclusive_state);
+    setServiceStatus(payload.service_status);
+    setRules(payload.rules);
+
+    const timeStr = new Date().toTimeString().split(' ')[0];
+    setHistory((prev) => [
+      ...prev.slice(1),
+      {
+        time: timeStr,
+        download: payload.stats.download_speed_bps,
+        upload: payload.stats.upload_speed_bps,
+        rawDownload: payload.stats.download_speed_bps,
+        rawUpload: payload.stats.upload_speed_bps,
+      },
+    ]);
+  }, []);
+
+  const refreshTelemetry = useCallback(async () => {
     try {
-      const [newStats, newProcs, newExclusive, newStatus, newRules] = await Promise.all([
-        api.getGlobalNetworkStats(),
-        api.getProcessNetworkList(),
-        api.getExclusiveModeState(),
-        api.getServiceStatus(),
-        api.getRules(),
-      ]);
-
-      setStats(newStats);
-      setProcesses(newProcs);
-      setExclusiveState(newExclusive);
-      setServiceStatus(newStatus);
-      setRules(newRules);
-
-      // Append to rolling history
-      const timeStr = new Date().toTimeString().split(' ')[0];
-      setHistory((prev) => {
-        const next = [
-          ...prev.slice(1),
-          {
-            time: timeStr,
-            download: newStats.download_speed_bps,
-            upload: newStats.upload_speed_bps,
-            rawDownload: newStats.download_speed_bps,
-            rawUpload: newStats.upload_speed_bps,
-          },
-        ];
-        return next;
-      });
+      const snapshot = await api.getTelemetrySnapshot();
+      applySnapshot(snapshot);
     } catch (err) {
       console.error('Error fetching telemetry:', err);
     }
-  };
+  }, [applySnapshot]);
 
-  // Continuous polling loop
+  // Event-driven telemetry subscription + visibility throttling
   useEffect(() => {
-    refreshTelemetry();
-    const interval = setInterval(() => {
-      if (isMonitoring) {
-        refreshTelemetry();
-      }
-    }, settings.monitoring_interval_ms || 1000);
+    let unlisten: (() => void) | undefined;
+    let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+    let active = true;
 
-    return () => clearInterval(interval);
-  }, [isMonitoring, settings.monitoring_interval_ms]);
+    const syncVisibility = () => {
+      const visible = document.visibilityState === 'visible';
+      setIsMonitoring(visible);
+      api.setTelemetrySubscription(true, visible).catch(console.error);
+    };
+
+    refreshTelemetry();
+    syncVisibility();
+
+    document.addEventListener('visibilitychange', syncVisibility);
+
+    if (isTauriEnvironment()) {
+      api.subscribeTelemetry((payload) => {
+        if (active && document.visibilityState === 'visible') {
+          applySnapshot(payload);
+        }
+      }).then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
+    } else {
+      // Browser preview fallback polling when visible
+      fallbackTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          refreshTelemetry();
+        }
+      }, settings.monitoring_interval_ms || 1000);
+    }
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', syncVisibility);
+      api.setTelemetrySubscription(false, false).catch(() => {});
+      if (unlisten) unlisten();
+      if (fallbackTimer) clearInterval(fallbackTimer);
+    };
+  }, [applySnapshot, refreshTelemetry, settings.monitoring_interval_ms]);
 
   // Load settings on initial mount
   useEffect(() => {
@@ -149,69 +188,74 @@ export function App() {
   }, []);
 
   // Action: Toggle Block application
-  const handleToggleBlock = async (proc: ProcessNetworkInfo) => {
-    try {
-      if (proc.is_blocked) {
-        await api.deleteRule(`block-${proc.name}`, proc.exe_path);
-        showNotification(`Unblocked network access for ${proc.name}`);
-      } else {
-        const rule: NetworkRule = {
-          id: `block-${Date.now()}`,
-          app_name: proc.name,
-          executable_path: proc.exe_path,
-          rule_type: 'block',
-          direction: 'both',
-          limit_bytes_per_sec: null,
-          enabled: true,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-        await api.saveRule(rule);
-        showNotification(`Blocked network access for ${proc.name}`);
+  const handleToggleBlock = useCallback(
+    async (proc: ProcessNetworkInfo) => {
+      try {
+        if (proc.is_blocked) {
+          await api.deleteRule(`block-${proc.name}`, proc.exe_path);
+          showNotification(`Unblocked network access for ${proc.name}`);
+        } else {
+          const rule: NetworkRule = {
+            id: `block-${Date.now()}`,
+            app_name: proc.name,
+            executable_path: proc.exe_path,
+            rule_type: 'block',
+            direction: 'both',
+            limit_bytes_per_sec: null,
+            enabled: true,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          await api.saveRule(rule);
+          showNotification(`Blocked network access for ${proc.name}`);
+        }
+        refreshTelemetry();
+      } catch (err: unknown) {
+        showNotification(`Enforcement error: ${getErrorMessage(err)}`);
       }
-      refreshTelemetry();
-    } catch (err: any) {
-      showNotification(`Enforcement error: ${err?.message || 'Operation failed'}`);
-    }
-  };
+    },
+    [refreshTelemetry, showNotification]
+  );
 
   // Action: Toggle Exclusive Mode
-  const handleToggleExclusive = async (targetPid?: number, exePath?: string, appName?: string, creationTime?: number) => {
-    try {
-      if (exclusiveState.is_active) {
-        const res = await api.disableExclusiveMode();
-        setExclusiveState(res);
-        showNotification('Exclusive Mode disabled. Normal network access restored.');
-      } else if (targetPid && exePath && appName) {
-        const res = await api.enableExclusiveMode(targetPid, exePath, appName, creationTime);
-        setExclusiveState(res);
-        showNotification(`Exclusive Mode active for ${appName}! Other apps restricted.`);
+  const handleToggleExclusive = useCallback(
+    async (targetPid?: number, exePath?: string, appName?: string, creationTime?: number) => {
+      try {
+        if (exclusiveState.is_active) {
+          const res = await api.disableExclusiveMode();
+          setExclusiveState(res);
+          showNotification('Exclusive Mode disabled. Normal network access restored.');
+        } else if (targetPid && exePath && appName) {
+          const res = await api.enableExclusiveMode(targetPid, exePath, appName, creationTime);
+          setExclusiveState(res);
+          showNotification(`Exclusive Mode active for ${appName}. Other apps restricted.`);
+        }
+        refreshTelemetry();
+      } catch (err: unknown) {
+        showNotification(`Exclusive Mode error: ${getErrorMessage(err)}`);
       }
-      refreshTelemetry();
-    } catch (err: any) {
-      showNotification(`Exclusive Mode error: ${err?.message || 'Failed to toggle mode'}`);
-    }
-  };
+    },
+    [exclusiveState.is_active, refreshTelemetry, showNotification]
+  );
 
   // Action: Emergency Restore
-  const handleEmergencyRestore = async () => {
+  const handleEmergencyRestore = useCallback(async () => {
     try {
       await api.emergencyRestore();
       showNotification('EMERGENCY RESTORE: All BandwidthX filters purged. Normal network active.');
       refreshTelemetry();
-    } catch (err: any) {
-      showNotification(`Restore error: ${err?.message || 'Failed to restore'}`);
+    } catch (err: unknown) {
+      showNotification(`Restore error: ${getErrorMessage(err)}`);
     }
-  };
+  }, [refreshTelemetry, showNotification]);
 
-  // Blocked applications count
   const blockedCount = processes.filter((p) => p.is_blocked).length;
 
   return (
     <div className="flex flex-col h-screen w-screen bg-background text-content-primary overflow-hidden font-sans">
       {/* Toast Notification */}
       {notification && (
-        <div className="fixed top-4 right-4 z-50 glass-panel-elevated text-content-primary px-4 py-2.5 rounded-xl shadow-2xl text-xs font-medium flex items-center space-x-2 border border-accent-primary/50 animate-bounce">
+        <div className="fixed top-4 right-4 z-50 glass-panel-elevated text-content-primary px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium flex items-center space-x-2 border border-accent-primary/50">
           <span className="w-2 h-2 rounded-full bg-accent-primary"></span>
           <span>{notification}</span>
         </div>
@@ -242,6 +286,8 @@ export function App() {
           {(currentPage === 'network' || currentPage === 'overview' || currentPage === 'analytics') && (
             <NetworkPage
               stats={stats}
+              smoothedDownloadBps={smoothedSpeeds.down}
+              smoothedUploadBps={smoothedSpeeds.up}
               history={history}
               speedTestEndpoint={settings.speed_test_endpoint}
             />
@@ -252,7 +298,7 @@ export function App() {
               processes={processes}
               rules={rules}
               onToggleBlock={handleToggleBlock}
-              onSelectExclusive={(_proc) => {
+              onSelectExclusive={() => {
                 setCurrentPage('exclusive');
               }}
               onRefresh={refreshTelemetry}
@@ -261,9 +307,7 @@ export function App() {
           )}
 
           {currentPage === 'services' && (
-            <WindowsServicesPage
-              onNotification={showNotification}
-            />
+            <WindowsServicesPage onNotification={showNotification} />
           )}
 
           {currentPage === 'exclusive' && (

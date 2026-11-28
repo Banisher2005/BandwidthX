@@ -14,17 +14,14 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   isMonitoring,
 }) => {
   return (
-    <footer className="h-9 bg-background/90 border-t border-glass-border px-4 flex items-center justify-between text-xs font-mono text-content-secondary select-none z-20 backdrop-blur-md">
+    <footer className="h-9 bg-background-secondary border-t border-glass-border px-4 flex items-center justify-between text-xs font-mono text-content-secondary select-none z-20">
       {/* Left side: Network Connection & Adapter */}
       <div className="flex items-center space-x-6">
         {/* Connection status */}
         <div className="flex items-center space-x-2">
           {stats.is_connected ? (
             <>
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-primary opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-accent-primary"></span>
-              </span>
+              <span className="inline-flex rounded-full h-2 w-2 bg-accent-primary"></span>
               <span className="text-content-primary flex items-center gap-1.5">
                 <Wifi className="w-3.5 h-3.5 text-accent-primary" />
                 Online

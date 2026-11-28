@@ -6,29 +6,28 @@
   body {
     @apply bg-background text-content-primary antialiased selection:bg-accent-primary selection:text-background;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    background: radial-gradient(circle at 50% 0%, #16222E 0%, #090D12 70%);
+    background-color: #090D12;
     min-height: 100vh;
   }
 }
 
 @layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
   .glass-card {
-    background: rgba(255, 255, 255, 0.04);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: #101820;
     border: 1px solid rgba(255, 255, 255, 0.08);
   }
   .glass-card-hover {
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
   }
   .glass-card-hover:hover {
-    background: rgba(255, 255, 255, 0.065);
+    background: #16222E;
     border-color: rgba(255, 255, 255, 0.15);
   }
   .glass-panel-elevated {
-    background: rgba(16, 24, 32, 0.7);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    background: #131D27;
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
 }

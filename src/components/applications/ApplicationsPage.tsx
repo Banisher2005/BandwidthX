@@ -30,6 +30,136 @@ interface ApplicationsPageProps {
   onNotification: (msg: string) => void;
 }
 
+interface ApplicationRowProps {
+  proc: ProcessNetworkInfo;
+  onSelect: (proc: ProcessNetworkInfo) => void;
+  onToggleBlock: (proc: ProcessNetworkInfo) => void;
+  onRequestTerminate: (proc: ProcessNetworkInfo) => void;
+}
+
+const ApplicationRow = React.memo<ApplicationRowProps>(
+  ({ proc, onSelect, onToggleBlock, onRequestTerminate }) => {
+    const hasActiveSpeed = proc.download_bytes_sec > 0 || proc.upload_bytes_sec > 0;
+    const isBlocked = proc.is_blocked;
+    const isExclusive = proc.is_exclusive_target;
+
+    return (
+      <tr
+        className="hover:bg-white/[0.025] transition-colors group cursor-pointer"
+        onClick={() => onSelect(proc)}
+      >
+        {/* Name & Path */}
+        <td className="py-3 px-4 max-w-xs">
+          <div className="flex items-center space-x-2.5">
+            <div className="w-7 h-7 rounded-lg bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0">
+              <Globe className="w-3.5 h-3.5 text-accent-secondary" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-semibold text-content-primary truncate flex items-center space-x-1.5">
+                <span>{proc.name}</span>
+                {isExclusive && (
+                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-primary text-background font-bold">
+                    TARGET
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] font-mono text-content-muted truncate" title={proc.exe_path}>
+                {proc.exe_path ? truncateMiddle(proc.exe_path, 36) : 'Protected / System'}
+              </div>
+            </div>
+          </div>
+        </td>
+
+        {/* PID */}
+        <td className="py-3 px-3 font-mono text-content-secondary tabular-nums">
+          <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08]">
+            {proc.pid}
+          </span>
+        </td>
+
+        {/* Download Throughput */}
+        <td className="py-3 px-3 font-mono font-medium tabular-nums">
+          {proc.download_bytes_sec > 0 ? (
+            <span className="text-accent-primary font-bold">
+              {formatSpeed(proc.download_bytes_sec)}
+            </span>
+          ) : (
+            <span className="text-content-muted">0 B/s</span>
+          )}
+        </td>
+
+        {/* Upload Throughput */}
+        <td className="py-3 px-3 font-mono font-medium tabular-nums">
+          {proc.upload_bytes_sec > 0 ? (
+            <span className="text-accent-secondary font-bold">
+              {formatSpeed(proc.upload_bytes_sec)}
+            </span>
+          ) : (
+            <span className="text-content-muted">0 B/s</span>
+          )}
+        </td>
+
+        {/* Total Measured Traffic */}
+        <td className="py-3 px-3 font-mono text-content-secondary tabular-nums">
+          {formatBytes(proc.total_download_bytes + proc.total_upload_bytes)}
+        </td>
+
+        {/* Status */}
+        <td className="py-3 px-3">
+          {isBlocked ? (
+            <span className="inline-flex items-center space-x-1 text-status-danger font-semibold text-[11px]">
+              <ShieldX className="w-3.5 h-3.5" />
+              <span>Blocked</span>
+            </span>
+          ) : hasActiveSpeed ? (
+            <span className="inline-flex items-center space-x-1 text-accent-primary font-semibold text-[11px]">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent-primary"></span>
+              <span>Active</span>
+            </span>
+          ) : (
+            <span className="text-content-muted text-[11px]">
+              Idle ({proc.connection_count} sockets)
+            </span>
+          )}
+        </td>
+
+        {/* Separate Actions: Block/Allow, Terminate */}
+        <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-end space-x-1.5">
+            <button
+              onClick={() => onToggleBlock(proc)}
+              disabled={!proc.exe_path}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                isBlocked
+                  ? 'bg-status-danger/15 hover:bg-status-danger/25 text-status-danger border border-status-danger/30'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] text-content-secondary hover:text-content-primary border border-white/[0.08]'
+              }`}
+              title={
+                !proc.exe_path
+                  ? 'Executable path inaccessible (protected process)'
+                  : isBlocked
+                  ? 'Allow Network Access'
+                  : 'Block Network Access via WFP'
+              }
+            >
+              {isBlocked ? 'Allow' : 'Block'}
+            </button>
+
+            <button
+              onClick={() => onRequestTerminate(proc)}
+              disabled={proc.pid <= 4}
+              className="p-1.5 rounded-xl bg-status-danger/10 hover:bg-status-danger/25 text-status-danger border border-status-danger/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              title={`Terminate ${proc.name} (PID ${proc.pid})`}
+            >
+              <Skull className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+);
+
 type SortField = 'speed' | 'download' | 'upload' | 'total' | 'name' | 'pid' | 'connections';
 
 export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
@@ -122,8 +252,9 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
         setSelectedProcess(null);
       }
       onRefresh();
-    } catch (err: any) {
-      onNotification(`Termination failed: ${err?.message || err}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onNotification(`Termination failed: ${msg}`);
     } finally {
       setIsTerminating(false);
     }
@@ -252,121 +383,15 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
-                {filteredProcesses.map((proc) => {
-                  const hasActiveSpeed = proc.download_bytes_sec > 0 || proc.upload_bytes_sec > 0;
-                  const isBlocked = proc.is_blocked;
-                  const isExclusive = proc.is_exclusive_target;
-
-                  return (
-                    <tr 
-                      key={`${proc.pid}-${proc.name}`}
-                      className="hover:bg-white/[0.025] transition-colors group cursor-pointer"
-                      onClick={() => setSelectedProcess(proc)}
-                    >
-                      {/* Name & Path */}
-                      <td className="py-3 px-4 max-w-xs">
-                        <div className="flex items-center space-x-2.5">
-                          <div className="w-7 h-7 rounded-lg bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0">
-                            <Globe className="w-3.5 h-3.5 text-accent-secondary" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-semibold text-content-primary truncate flex items-center space-x-1.5">
-                              <span>{proc.name}</span>
-                              {isExclusive && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-primary text-background font-bold">
-                                  TARGET
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] font-mono text-content-muted truncate" title={proc.exe_path}>
-                              {truncateMiddle(proc.exe_path, 36)}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* PID */}
-                      <td className="py-3 px-3 font-mono text-content-secondary">
-                        <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08]">
-                          {proc.pid}
-                        </span>
-                      </td>
-
-                      {/* Download Throughput */}
-                      <td className="py-3 px-3 font-mono font-medium">
-                        {proc.download_bytes_sec > 0 ? (
-                          <span className="text-accent-primary font-bold">
-                            {formatSpeed(proc.download_bytes_sec)}
-                          </span>
-                        ) : (
-                          <span className="text-content-muted">0 B/s</span>
-                        )}
-                      </td>
-
-                      {/* Upload Throughput */}
-                      <td className="py-3 px-3 font-mono font-medium">
-                        {proc.upload_bytes_sec > 0 ? (
-                          <span className="text-accent-secondary font-bold">
-                            {formatSpeed(proc.upload_bytes_sec)}
-                          </span>
-                        ) : (
-                          <span className="text-content-muted">0 B/s</span>
-                        )}
-                      </td>
-
-                      {/* Total Measured Traffic */}
-                      <td className="py-3 px-3 font-mono text-content-secondary">
-                        {formatBytes(proc.total_download_bytes + proc.total_upload_bytes)}
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3 px-3">
-                        {isBlocked ? (
-                          <span className="inline-flex items-center space-x-1 text-status-danger font-semibold text-[11px]">
-                            <ShieldX className="w-3.5 h-3.5" />
-                            <span>Blocked</span>
-                          </span>
-                        ) : hasActiveSpeed ? (
-                          <span className="inline-flex items-center space-x-1 text-accent-primary font-semibold text-[11px]">
-                            <span className="w-1.5 h-1.5 rounded-full bg-accent-primary animate-pulse"></span>
-                            <span>Active</span>
-                          </span>
-                        ) : (
-                          <span className="text-content-muted text-[11px]">
-                            Idle ({proc.connection_count} sockets)
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Separate Actions: Block/Allow, Terminate */}
-                      <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end space-x-1.5">
-                          {/* Block / Allow Toggle */}
-                          <button
-                            onClick={() => onToggleBlock(proc)}
-                            className={`px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all ${
-                              isBlocked
-                                ? 'bg-status-danger/15 hover:bg-status-danger/25 text-status-danger border border-status-danger/30'
-                                : 'bg-white/[0.04] hover:bg-white/[0.08] text-content-secondary hover:text-content-primary border border-white/[0.08]'
-                            }`}
-                            title={isBlocked ? "Allow Network Access" : "Block Network Access via WFP"}
-                          >
-                            {isBlocked ? 'Allow' : 'Block'}
-                          </button>
-
-                          {/* Terminate Process */}
-                          <button
-                            onClick={() => setTerminateTarget(proc)}
-                            className="p-1.5 rounded-xl bg-status-danger/10 hover:bg-status-danger/25 text-status-danger border border-status-danger/20 transition-all"
-                            title={`Terminate ${proc.name} (PID ${proc.pid})`}
-                          >
-                            <Skull className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {filteredProcesses.map((proc) => (
+                  <ApplicationRow
+                    key={`${proc.pid}-${proc.name}`}
+                    proc={proc}
+                    onSelect={setSelectedProcess}
+                    onToggleBlock={onToggleBlock}
+                    onRequestTerminate={setTerminateTarget}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
@@ -377,8 +402,8 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
       {/* TERMINATE CONFIRMATION MODAL                                      */}
       {/* ----------------------------------------------------------------- */}
       {terminateTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md">
-          <div className="max-w-md w-full rounded-3xl glass-panel-elevated p-6 border border-status-danger/30 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/90">
+          <div className="max-w-md w-full rounded-3xl glass-panel-elevated p-6 border border-status-danger/30 shadow-2xl space-y-4">
             <div className="flex items-center space-x-3 text-status-danger">
               <div className="p-2.5 rounded-2xl bg-status-danger/15 border border-status-danger/30">
                 <AlertTriangle className="w-5 h-5" />
@@ -432,8 +457,8 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
       {/* APPLICATION DETAILS DRAWER / MODAL                                */}
       {/* ----------------------------------------------------------------- */}
       {selectedProcess && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md">
-          <div className="max-w-lg w-full rounded-3xl glass-panel-elevated p-6 border border-white/10 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/90">
+          <div className="max-w-lg w-full rounded-3xl glass-panel-elevated p-6 border border-white/10 shadow-2xl space-y-5">
             <div className="flex items-start justify-between">
               <div>
                 <div className="flex items-center space-x-2">

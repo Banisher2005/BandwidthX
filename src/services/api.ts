@@ -1,21 +1,30 @@
-import { 
-  GlobalNetworkStats, 
-  ProcessNetworkInfo, 
-  ExclusiveModeState, 
-  ServiceStatus, 
-  NetworkRule, 
-  AppSettings, 
+import {
+  GlobalNetworkStats,
+  ProcessNetworkInfo,
+  ExclusiveModeState,
+  ServiceStatus,
+  NetworkRule,
+  AppSettings,
   AnalyticsRecord,
   SpeedTestProgress,
-  WindowsServiceInfo
+  WindowsServiceInfo,
+  NetworkAdapterInfo,
+  TelemetrySnapshotPayload,
 } from '../types';
+
+interface TauriWindow extends Window {
+  __TAURI_INTERNALS__?: unknown;
+}
 
 let isTauri = false;
 try {
-  // @ts-ignore
-  isTauri = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+  isTauri = typeof window !== 'undefined' && Boolean((window as TauriWindow).__TAURI_INTERNALS__);
 } catch {
   isTauri = false;
+}
+
+export function isTauriEnvironment(): boolean {
+  return isTauri;
 }
 
 // Dynamic import or invoke wrapper
@@ -31,11 +40,26 @@ async function invokeBackend<T>(cmd: string, args?: Record<string, unknown>): Pr
   }
 
   // Fallback for browser preview / testing
-  console.warn(`Browser fallback for command: ${cmd}`);
   return getFallbackData<T>(cmd, args);
 }
 
 export const api = {
+  getTelemetrySnapshot: () => invokeBackend<TelemetrySnapshotPayload>('get_telemetry_snapshot'),
+  setTelemetrySubscription: (subscribed: boolean, visible: boolean) =>
+    invokeBackend<boolean>('set_telemetry_subscription', { subscribed, visible }),
+  listNetworkAdapters: () => invokeBackend<NetworkAdapterInfo[]>('list_network_adapters'),
+  subscribeTelemetry: async (
+    onSnapshot: (payload: TelemetrySnapshotPayload) => void
+  ): Promise<() => void> => {
+    if (!isTauri) {
+      return () => {};
+    }
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen<TelemetrySnapshotPayload>('telemetry://snapshot', (event) => {
+      onSnapshot(event.payload);
+    });
+    return unlisten;
+  },
   getGlobalNetworkStats: () => invokeBackend<GlobalNetworkStats>('get_global_network_stats'),
   getProcessNetworkList: () => invokeBackend<ProcessNetworkInfo[]>('get_process_network_list'),
   terminateProcess: (pid: number, claimed_creation_time?: number) =>
@@ -49,7 +73,7 @@ export const api = {
   stopWindowsService: (service_name: string) => invokeBackend<boolean>('stop_windows_service', { service_name }),
   restartWindowsService: (service_name: string) => invokeBackend<boolean>('restart_windows_service', { service_name }),
   getExclusiveModeState: () => invokeBackend<ExclusiveModeState>('get_exclusive_mode_state'),
-  enableExclusiveMode: (target_pid: number, exe_path: string, app_name: string, target_creation_time?: number) => 
+  enableExclusiveMode: (target_pid: number, exe_path: string, app_name: string, target_creation_time?: number) =>
     invokeBackend<ExclusiveModeState>('enable_exclusive_mode', { target_pid, exe_path, app_name, target_creation_time: target_creation_time || 0 }),
   disableExclusiveMode: () => invokeBackend<ExclusiveModeState>('disable_exclusive_mode'),
   getRules: () => invokeBackend<NetworkRule[]>('get_rules'),
@@ -65,6 +89,46 @@ export const api = {
 
 // Fallback provider for interactive browser-only preview testing
 function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
+  if (cmd === 'get_telemetry_snapshot') {
+    const stats = getFallbackData<GlobalNetworkStats>('get_global_network_stats');
+    return {
+      stats,
+      smoothed_download_bps: stats.download_speed_bps,
+      smoothed_upload_bps: stats.upload_speed_bps,
+      processes: getFallbackData<ProcessNetworkInfo[]>('get_process_network_list'),
+      exclusive_state: getFallbackData<ExclusiveModeState>('get_exclusive_mode_state'),
+      service_status: getFallbackData<ServiceStatus>('get_service_status'),
+      rules: [],
+      telemetry_source: 'estats',
+    } as unknown as T;
+  }
+  if (cmd === 'set_telemetry_subscription' || cmd === 'save_settings') {
+    return true as unknown as T;
+  }
+  if (cmd === 'list_network_adapters') {
+    return [
+      {
+        luid: 1,
+        alias: 'Ethernet',
+        description: 'Realtek PCIe GbE Family Controller',
+        adapter_type: 'Ethernet 802.3',
+        is_virtual: false,
+        is_connected: true,
+        in_octets: 5320000000,
+        out_octets: 1420000000,
+      },
+      {
+        luid: 2,
+        alias: 'vEthernet (WSL)',
+        description: 'Hyper-V Virtual Ethernet Adapter',
+        adapter_type: 'Ethernet 802.3',
+        is_virtual: true,
+        is_connected: true,
+        in_octets: 12000000,
+        out_octets: 4500000,
+      },
+    ] as unknown as T;
+  }
   if (cmd === 'get_global_network_stats') {
     return {
       download_speed_bps: 4250000,
@@ -110,36 +174,6 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
         active_tcp_connections: 6,
         active_udp_endpoints: 2,
       },
-      {
-        pid: 1204,
-        name: 'steam.exe',
-        exe_path: 'C:\\Program Files (x86)\\Steam\\steam.exe',
-        download_bytes_sec: 84000,
-        upload_bytes_sec: 12000,
-        total_download_bytes: 650000000,
-        total_upload_bytes: 52000000,
-        connection_count: 5,
-        is_exclusive_target: false,
-        is_blocked: false,
-        has_rules: false,
-        active_tcp_connections: 4,
-        active_udp_endpoints: 1,
-      },
-      {
-        pid: 2440,
-        name: 'spotify.exe',
-        exe_path: 'C:\\Users\\User\\AppData\\Roaming\\Spotify\\Spotify.exe',
-        download_bytes_sec: 320000,
-        upload_bytes_sec: 18000,
-        total_download_bytes: 420000000,
-        total_upload_bytes: 14000000,
-        connection_count: 6,
-        is_exclusive_target: false,
-        is_blocked: false,
-        has_rules: false,
-        active_tcp_connections: 6,
-        active_udp_endpoints: 0,
-      }
     ] as unknown as T;
   }
   if (cmd === 'get_exclusive_mode_state') {
@@ -162,67 +196,14 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       is_service_connected: true,
       exclusive_mode_active: false,
       active_filter_count: 0,
-      version: '1.0.0',
+      version: '3.0.0',
     } as unknown as T;
   }
   if (cmd === 'get_rules') {
     return [] as unknown as T;
   }
   if (cmd === 'get_windows_services_list') {
-    return [
-      {
-        service_name: 'Dnscache',
-        display_name: 'DNS Client',
-        pid: 1420,
-        exe_path: 'C:\\Windows\\System32\\svchost.exe -k NetworkService',
-        status: 'Running',
-        startup_type: 'Automatic',
-        description: 'Resolves and caches Domain Name System (DNS) names for this computer.',
-        classification: 'Protected',
-        can_stop: false,
-        can_start: false,
-        can_restart: false,
-      },
-      {
-        service_name: 'Dhcp',
-        display_name: 'DHCP Client',
-        pid: 1680,
-        exe_path: 'C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted',
-        status: 'Running',
-        startup_type: 'Automatic',
-        description: 'Registers and updates IP addresses and DNS records for this computer.',
-        classification: 'Protected',
-        can_stop: false,
-        can_start: false,
-        can_restart: false,
-      },
-      {
-        service_name: 'wuauserv',
-        display_name: 'Windows Update',
-        pid: 3120,
-        exe_path: 'C:\\Windows\\System32\\svchost.exe -k netsvcs',
-        status: 'Running',
-        startup_type: 'Manual',
-        description: 'Enables the detection, download, and installation of updates for Windows and other programs.',
-        classification: 'System',
-        can_stop: true,
-        can_start: false,
-        can_restart: true,
-      },
-      {
-        service_name: 'Steam Client Service',
-        display_name: 'Steam Client Service',
-        pid: null,
-        exe_path: 'C:\\Program Files (x86)\\Common Files\\Steam\\SteamService.exe',
-        status: 'Stopped',
-        startup_type: 'Manual',
-        description: 'Steam Client Service monitors and updates Steam content.',
-        classification: 'User',
-        can_stop: false,
-        can_start: true,
-        can_restart: false,
-      }
-    ] as unknown as T;
+    return [] as unknown as T;
   }
   if (cmd === 'get_speed_test_progress' || cmd === 'start_speed_test') {
     return {
@@ -252,7 +233,7 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       data_retention_days: 30,
       selected_adapter: 'Auto-detect active',
       notifications_enabled: true,
-      theme: 'glassmorphic-charcoal',
+      theme: 'system',
       fail_safe_timeout_seconds: 30,
     } as unknown as T;
   }
