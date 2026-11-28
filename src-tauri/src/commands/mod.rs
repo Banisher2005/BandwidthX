@@ -1,11 +1,14 @@
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use parking_lot::RwLock;
 use tauri::State;
 use bandwidthx_common::{
-    GlobalNetworkStats, ProcessNetworkInfo, ExclusiveModeState, ServiceStatus, NetworkRule
+    ExclusiveModeState, GlobalNetworkStats, NetworkAdapterInfo, NetworkRule, ProcessNetworkInfo,
+    RuleType, ServiceStatus, TelemetrySnapshotPayload,
 };
 use crate::network::{CentralizedTelemetryManager, SpeedTestEngine, SpeedTestProgress};
 use crate::process::ProcessManager;
-use crate::service::{ServiceClient, WindowsServiceManager, WindowsServiceInfo};
+use crate::service::{ServiceClient, WindowsServiceInfo, WindowsServiceManager};
 use crate::storage::Database;
 
 pub struct AppState {
@@ -15,47 +18,104 @@ pub struct AppState {
     pub windows_services: Arc<WindowsServiceManager>,
     pub service: ServiceClient,
     pub db: Database,
+    pub window_visible: AtomicBool,
+    pub frontend_subscribed: AtomicBool,
+    pub monitoring_interval_ms: AtomicU64,
+    pub cached_rules: RwLock<Vec<NetworkRule>>,
+}
+
+impl AppState {
+    pub fn refresh_rules_cache(&self) -> Vec<NetworkRule> {
+        let rules = self.db.get_rules().unwrap_or_default();
+        *self.cached_rules.write() = rules.clone();
+        rules
+    }
+
+    pub fn build_snapshot_payload(&self) -> TelemetrySnapshotPayload {
+        let exclusive_state = self.service.get_exclusive_mode_state();
+        let service_status = self.service.get_service_status();
+        let rules = self.cached_rules.read().clone();
+        let blocked_paths: Vec<String> = rules
+            .iter()
+            .filter(|r| r.enabled && r.rule_type == RuleType::Block)
+            .map(|r| r.executable_path.clone())
+            .collect();
+
+        let snapshot = self
+            .centralized_telemetry
+            .get_snapshot(exclusive_state.target_exe_path.as_deref(), &blocked_paths);
+
+        TelemetrySnapshotPayload {
+            stats: snapshot.global_stats,
+            smoothed_download_bps: snapshot.smoothed_download_bps,
+            smoothed_upload_bps: snapshot.smoothed_upload_bps,
+            processes: snapshot.processes,
+            exclusive_state,
+            service_status,
+            rules,
+            telemetry_source: "estats".to_string(),
+        }
+    }
+
+    pub fn read_settings_json(&self) -> serde_json::Value {
+        let map = self.db.get_all_settings().unwrap_or_default();
+        let parse_bool = |k: &str, default: bool| -> bool {
+            map.get(k)
+                .and_then(|v| v.parse::<bool>().ok())
+                .unwrap_or(default)
+        };
+        let parse_u64 = |k: &str, default: u64| -> u64 {
+            map.get(k)
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(default)
+        };
+        let get_str = |k: &str, default: &str| -> String {
+            map.get(k).cloned().unwrap_or_else(|| default.to_string())
+        };
+
+        serde_json::json!({
+            "start_with_windows": parse_bool("start_with_windows", false),
+            "start_minimized": parse_bool("start_minimized", false),
+            "monitoring_interval_ms": parse_u64("monitoring_interval_ms", 1000),
+            "speed_test_endpoint": get_str("speed_test_endpoint", "https://speed.cloudflare.com"),
+            "data_retention_days": parse_u64("data_retention_days", 30),
+            "selected_adapter": get_str("selected_adapter", "Auto-detect active"),
+            "notifications_enabled": parse_bool("notifications_enabled", true),
+            "theme": get_str("theme", "system"),
+            "fail_safe_timeout_seconds": parse_u64("fail_safe_timeout_seconds", 30),
+        })
+    }
+}
+
+#[tauri::command]
+pub fn get_telemetry_snapshot(state: State<'_, AppState>) -> TelemetrySnapshotPayload {
+    state.build_snapshot_payload()
+}
+
+#[tauri::command]
+pub fn set_telemetry_subscription(
+    state: State<'_, AppState>,
+    subscribed: bool,
+    visible: bool,
+) -> bool {
+    state.frontend_subscribed.store(subscribed, Ordering::SeqCst);
+    state.window_visible.store(visible, Ordering::SeqCst);
+    true
+}
+
+#[tauri::command]
+pub fn list_network_adapters(state: State<'_, AppState>) -> Vec<NetworkAdapterInfo> {
+    state.centralized_telemetry.engine().list_adapters()
 }
 
 #[tauri::command]
 pub fn get_global_network_stats(state: State<'_, AppState>) -> GlobalNetworkStats {
-    let exclusive_state = state.service.get_exclusive_mode_state();
-    let rules = state.db.get_rules().unwrap_or_default();
-    let blocked_paths: Vec<String> = rules.iter()
-        .filter(|r| r.enabled && r.rule_type == bandwidthx_common::RuleType::Block)
-        .map(|r| r.executable_path.clone())
-        .collect();
-
-    state.centralized_telemetry.get_global_stats(
-        exclusive_state.target_exe_path.as_deref(),
-        &blocked_paths,
-    )
+    state.build_snapshot_payload().stats
 }
 
 #[tauri::command]
 pub fn get_process_network_list(state: State<'_, AppState>) -> Vec<ProcessNetworkInfo> {
-    let exclusive_state = state.service.get_exclusive_mode_state();
-    
-    // Get list of blocked paths from rules
-    let rules = state.db.get_rules().unwrap_or_default();
-    let blocked_paths: Vec<String> = rules.iter()
-        .filter(|r| r.enabled && r.rule_type == bandwidthx_common::RuleType::Block)
-        .map(|r| r.executable_path.clone())
-        .collect();
-
-    let procs = state.centralized_telemetry.get_processes(
-        exclusive_state.target_exe_path.as_deref(),
-        &blocked_paths,
-    );
-
-    // Periodically log top consumers into analytics database
-    for p in procs.iter().take(3) {
-        if p.download_bytes_sec > 0 || p.upload_bytes_sec > 0 {
-            let _ = state.db.log_analytics(&p.name, &p.exe_path, p.download_bytes_sec, p.upload_bytes_sec);
-        }
-    }
-
-    procs
+    state.build_snapshot_payload().processes
 }
 
 #[tauri::command]
@@ -64,7 +124,9 @@ pub fn terminate_process(
     pid: u32,
     claimed_creation_time: Option<u64>,
 ) -> Result<bool, String> {
-    state.process_mgr.terminate_process(pid, claimed_creation_time.unwrap_or(0))
+    state
+        .process_mgr
+        .terminate_process(pid, claimed_creation_time.unwrap_or(0))
 }
 
 #[tauri::command]
@@ -87,22 +149,33 @@ pub fn cancel_speed_test(state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
-pub fn get_windows_services_list(state: State<'_, AppState>) -> Result<Vec<WindowsServiceInfo>, String> {
+pub fn get_windows_services_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<WindowsServiceInfo>, String> {
     state.windows_services.list_services()
 }
 
 #[tauri::command]
-pub fn start_windows_service(state: State<'_, AppState>, service_name: String) -> Result<bool, String> {
+pub fn start_windows_service(
+    state: State<'_, AppState>,
+    service_name: String,
+) -> Result<bool, String> {
     state.windows_services.start_service(&service_name)
 }
 
 #[tauri::command]
-pub fn stop_windows_service(state: State<'_, AppState>, service_name: String) -> Result<bool, String> {
+pub fn stop_windows_service(
+    state: State<'_, AppState>,
+    service_name: String,
+) -> Result<bool, String> {
     state.windows_services.stop_service(&service_name)
 }
 
 #[tauri::command]
-pub fn restart_windows_service(state: State<'_, AppState>, service_name: String) -> Result<bool, String> {
+pub fn restart_windows_service(
+    state: State<'_, AppState>,
+    service_name: String,
+) -> Result<bool, String> {
     state.windows_services.restart_service(&service_name)
 }
 
@@ -119,7 +192,12 @@ pub fn enable_exclusive_mode(
     exe_path: String,
     app_name: String,
 ) -> Result<ExclusiveModeState, String> {
-    state.service.enable_exclusive_mode(target_pid, target_creation_time.unwrap_or(0), &exe_path, &app_name)
+    state.service.enable_exclusive_mode(
+        target_pid,
+        target_creation_time.unwrap_or(0),
+        &exe_path,
+        &app_name,
+    )
 }
 
 #[tauri::command]
@@ -129,21 +207,30 @@ pub fn disable_exclusive_mode(state: State<'_, AppState>) -> Result<ExclusiveMod
 
 #[tauri::command]
 pub fn get_rules(state: State<'_, AppState>) -> Vec<NetworkRule> {
-    state.db.get_rules().unwrap_or_default()
+    state.cached_rules.read().clone()
 }
 
 #[tauri::command]
 pub fn save_rule(state: State<'_, AppState>, rule: NetworkRule) -> Result<NetworkRule, String> {
-    if rule.enabled && rule.rule_type == bandwidthx_common::RuleType::Block {
-        let _ = state.service.block_application(&rule.executable_path, &rule.app_name);
+    if rule.enabled && rule.rule_type == RuleType::Block {
+        let _ = state
+            .service
+            .block_application(&rule.executable_path, &rule.app_name);
     }
     state.db.save_rule(&rule).map_err(|e| e.to_string())?;
+    state.refresh_rules_cache();
     Ok(rule)
 }
 
 #[tauri::command]
-pub fn delete_rule(state: State<'_, AppState>, rule_id: String, _exe_path: String) -> Result<bool, String> {
-    state.db.delete_rule(&rule_id).map_err(|e| e.to_string())
+pub fn delete_rule(
+    state: State<'_, AppState>,
+    rule_id: String,
+    _exe_path: String,
+) -> Result<bool, String> {
+    let deleted = state.db.delete_rule(&rule_id).map_err(|e| e.to_string())?;
+    state.refresh_rules_cache();
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -158,31 +245,49 @@ pub fn get_service_status(state: State<'_, AppState>) -> ServiceStatus {
 }
 
 #[tauri::command]
-pub fn get_analytics(state: State<'_, AppState>, range: String) -> Result<Vec<serde_json::Value>, String> {
+pub fn get_analytics(
+    state: State<'_, AppState>,
+    range: String,
+) -> Result<Vec<serde_json::Value>, String> {
     state.db.get_analytics(&range).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn export_analytics_csv(state: State<'_, AppState>, _range: String) -> Result<String, String> {
+pub fn export_analytics_csv(
+    state: State<'_, AppState>,
+    _range: String,
+) -> Result<String, String> {
     state.db.export_csv().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn get_settings(_state: State<'_, AppState>) -> serde_json::Value {
-    serde_json::json!({
-        "start_with_windows": false,
-        "start_minimized": false,
-        "monitoring_interval_ms": 1000,
-        "speed_test_endpoint": "https://speed.cloudflare.com",
-        "data_retention_days": 30,
-        "selected_adapter": "Auto-detect active",
-        "notifications_enabled": true,
-        "theme": "glassmorphic-charcoal",
-        "fail_safe_timeout_seconds": 30,
-    })
+pub fn get_settings(state: State<'_, AppState>) -> serde_json::Value {
+    state.read_settings_json()
 }
 
 #[tauri::command]
-pub fn save_settings(_state: State<'_, AppState>, _settings: serde_json::Value) -> bool {
+pub fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) -> bool {
+    let Some(obj) = settings.as_object() else {
+        return false;
+    };
+    for (k, v) in obj {
+        let val_str = match v {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => continue,
+        };
+        let _ = state.db.set_setting(k, &val_str);
+    }
+    if let Some(adapter) = obj.get("selected_adapter").and_then(|v| v.as_str()) {
+        state
+            .centralized_telemetry
+            .engine()
+            .set_selected_adapter(adapter);
+    }
+    if let Some(interval) = obj.get("monitoring_interval_ms").and_then(|v| v.as_u64()) {
+        let clamped = interval.clamp(500, 10000);
+        state.monitoring_interval_ms.store(clamped, Ordering::SeqCst);
+    }
     true
 }

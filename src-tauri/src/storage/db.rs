@@ -165,6 +165,55 @@ impl Database {
         Ok(())
     }
 
+    /// Persists multiple per-application byte deltas in a single SQLite transaction.
+    pub fn log_analytics_batch(&self, entries: &[(String, String, u64, u64)]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO analytics (app_name, executable_path, bytes_downloaded, bytes_uploaded, timestamp) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (app_name, exe_path, down_bytes, up_bytes) in entries {
+                if *down_bytes == 0 && *up_bytes == 0 {
+                    continue;
+                }
+                stmt.execute(params![
+                    app_name,
+                    exe_path,
+                    *down_bytes as i64,
+                    *up_bytes as i64,
+                    now
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_all_settings(&self) -> Result<std::collections::HashMap<String, String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows.flatten() {
+            map.insert(row.0, row.1);
+        }
+        Ok(map)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn get_analytics(&self, _range: &str) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

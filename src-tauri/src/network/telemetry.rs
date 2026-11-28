@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
@@ -23,6 +24,7 @@ pub struct CentralizedTelemetryManager {
     cached_snapshot: RwLock<Option<TelemetrySnapshot>>,
     sampling_lock: Mutex<()>,
     ema_state: Mutex<(f64, f64)>,
+    pending_analytics: Mutex<HashMap<(String, String), (u64, u64)>>,
 }
 
 impl CentralizedTelemetryManager {
@@ -36,6 +38,7 @@ impl CentralizedTelemetryManager {
             cached_snapshot: RwLock::new(None),
             sampling_lock: Mutex::new(()),
             ema_state: Mutex::new((0.0, 0.0)),
+            pending_analytics: Mutex::new(HashMap::new()),
         }
     }
 
@@ -101,6 +104,22 @@ impl CentralizedTelemetryManager {
             blocked_paths,
         );
 
+        // 4. Buffer actual delta bytes in memory for batched 60s SQLite persistence
+        {
+            let mut buf = self.pending_analytics.lock();
+            for proc_info in &processes {
+                if let Some(sample) = measured_traffic.get(&proc_info.pid) {
+                    if sample.down_delta_bytes > 0 || sample.up_delta_bytes > 0 {
+                        let entry = buf
+                            .entry((proc_info.name.clone(), proc_info.exe_path.clone()))
+                            .or_insert((0, 0));
+                        entry.0 += sample.down_delta_bytes;
+                        entry.1 += sample.up_delta_bytes;
+                    }
+                }
+            }
+        }
+
         let snapshot = TelemetrySnapshot {
             global_stats,
             smoothed_download_bps: smoothed_down,
@@ -112,6 +131,13 @@ impl CentralizedTelemetryManager {
         *self.cached_snapshot.write() = Some(snapshot.clone());
 
         snapshot
+    }
+
+    pub fn drain_pending_analytics(&self) -> Vec<(String, String, u64, u64)> {
+        let mut buf = self.pending_analytics.lock();
+        buf.drain()
+            .map(|((name, path), (down, up))| (name, path, down, up))
+            .collect()
     }
 
     pub fn get_global_stats(

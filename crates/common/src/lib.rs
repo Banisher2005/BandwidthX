@@ -154,6 +154,18 @@ pub struct ServiceStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetrySnapshotPayload {
+    pub stats: GlobalNetworkStats,
+    pub smoothed_download_bps: u64,
+    pub smoothed_upload_bps: u64,
+    pub processes: Vec<ProcessNetworkInfo>,
+    pub exclusive_state: ExclusiveModeState,
+    pub service_status: ServiceStatus,
+    pub rules: Vec<NetworkRule>,
+    pub telemetry_source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", content = "payload")]
 pub enum IpcRequest {
     Ping,

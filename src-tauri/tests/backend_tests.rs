@@ -54,3 +54,55 @@ fn test_iphelper_live_telemetry() {
     println!("Detected {} TCP sockets and {} UDP sockets on Windows system", tcp, udp);
     assert!(tcp + udp > 0, "Should detect at least one socket on a running Windows OS");
 }
+
+#[test]
+fn test_sqlite_settings_persistence() {
+    let temp_db = std::env::temp_dir().join(format!(
+        "test_bw_settings_{}.db",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let db = Database::new(temp_db.clone()).expect("Init DB");
+
+    db.set_setting("selected_adapter", "Wi-Fi")
+        .expect("Set adapter");
+    db.set_setting("monitoring_interval_ms", "1000")
+        .expect("Set interval");
+    db.set_setting("theme", "system").expect("Set theme");
+
+    let map = db.get_all_settings().expect("Get settings");
+    assert_eq!(map.get("selected_adapter").map(String::as_str), Some("Wi-Fi"));
+    assert_eq!(map.get("monitoring_interval_ms").map(String::as_str), Some("1000"));
+    assert_eq!(map.get("theme").map(String::as_str), Some("system"));
+
+    let _ = std::fs::remove_file(temp_db);
+}
+
+#[test]
+fn test_sqlite_analytics_batch() {
+    let temp_db = std::env::temp_dir().join(format!(
+        "test_bw_batch_{}.db",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let db = Database::new(temp_db.clone()).expect("Init DB");
+
+    let batch = vec![
+        ("chrome.exe".to_string(), r"C:\chrome.exe".to_string(), 1000u64, 200u64),
+        ("chrome.exe".to_string(), r"C:\chrome.exe".to_string(), 500u64, 100u64),
+        ("discord.exe".to_string(), r"C:\discord.exe".to_string(), 300u64, 400u64),
+    ];
+    db.log_analytics_batch(&batch).expect("Log analytics batch");
+
+    let analytics = db.get_analytics("hourly").expect("Get analytics");
+    assert_eq!(analytics.len(), 2);
+    assert_eq!(analytics[0]["app_name"], "chrome.exe");
+    assert_eq!(analytics[0]["bytes_downloaded"], 1500);
+    assert_eq!(analytics[0]["bytes_uploaded"], 300);
+
+    let _ = std::fs::remove_file(temp_db);
+}
