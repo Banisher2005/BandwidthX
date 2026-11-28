@@ -115,6 +115,18 @@ pub struct ProcessNetworkInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkAdapterInfo {
+    pub luid: u64,
+    pub alias: String,
+    pub description: String,
+    pub adapter_type: String,
+    pub is_virtual: bool,
+    pub is_connected: bool,
+    pub in_octets: u64,
+    pub out_octets: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalNetworkStats {
     pub download_speed_bps: u64,
     pub upload_speed_bps: u64,

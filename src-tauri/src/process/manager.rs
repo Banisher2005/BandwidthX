@@ -8,7 +8,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use bandwidthx_common::ProcessNetworkInfo;
-use crate::network::iphelper::SocketInfo;
+use crate::network::iphelper::{PidTrafficSample, SocketInfo};
 
 struct TrackedProcess {
     creation_time: u64,
@@ -22,6 +22,12 @@ pub struct ProcessManager {
     process_tracker: Mutex<HashMap<u32, TrackedProcess>>,
 }
 
+impl Default for ProcessManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ProcessManager {
     pub fn new() -> Self {
         Self {
@@ -29,12 +35,20 @@ impl ProcessManager {
         }
     }
 
+    fn path_basename_matches(path: &str, exe_name: &str) -> bool {
+        std::path::Path::new(path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|f| f.eq_ignore_ascii_case(exe_name))
+            .unwrap_or(false)
+    }
+
     /// Queries all running processes, validates process lifetime against PID reuse,
     /// and associates them with measured socket telemetry.
     pub fn get_processes_with_network(
         &self,
         sockets_by_pid: &HashMap<u32, Vec<SocketInfo>>,
-        measured_traffic: &HashMap<u32, (u64, u64)>,
+        measured_traffic: &HashMap<u32, PidTrafficSample>,
         exclusive_target_path: Option<&str>,
         blocked_paths: &[String],
     ) -> Vec<ProcessNetworkInfo> {
@@ -79,19 +93,48 @@ impl ProcessManager {
         for pid in current_snapshot_pids {
             let sockets = sockets_by_pid.get(&pid);
             let socket_count = sockets.map(|s| s.len()).unwrap_or(0);
+            let sample = measured_traffic.get(&pid).copied().unwrap_or_default();
+            let raw_name = proc_names.get(&pid).map(|s| s.as_str()).unwrap_or("");
+
+            let maybe_target = exclusive_target_path
+                .map(|t| !t.is_empty() && Self::path_basename_matches(t, raw_name))
+                .unwrap_or(false);
+            let maybe_blocked = blocked_paths
+                .iter()
+                .any(|b| Self::path_basename_matches(b, raw_name));
+
+            // Skip OpenProcess for zero-socket processes unless they have traffic or match an active policy filename
+            if socket_count == 0
+                && sample.down_delta_bytes == 0
+                && sample.up_delta_bytes == 0
+                && !maybe_target
+                && !maybe_blocked
+            {
+                continue;
+            }
 
             // Query process creation time to protect against PID reuse
             let (creation_time, exe_path) = self.get_process_identity(pid);
 
-            let is_exclusive = exclusive_target_path.map_or(false, |t| !t.is_empty() && exe_path.eq_ignore_ascii_case(t));
-            let is_blocked = blocked_paths.iter().any(|b| exe_path.eq_ignore_ascii_case(b));
+            let is_exclusive = exclusive_target_path
+                .map_or(false, |t| !t.is_empty() && !exe_path.is_empty() && exe_path.eq_ignore_ascii_case(t));
+            let is_blocked = !exe_path.is_empty()
+                && blocked_paths.iter().any(|b| exe_path.eq_ignore_ascii_case(b));
 
-            // Skip processes with zero sockets unless they are blocked or targeted
-            if socket_count == 0 && !is_exclusive && !is_blocked {
+            if socket_count == 0
+                && sample.down_delta_bytes == 0
+                && sample.up_delta_bytes == 0
+                && !is_exclusive
+                && !is_blocked
+            {
                 continue;
             }
 
-            let name = proc_names.get(&pid).cloned().unwrap_or_else(|| format!("Process_{}", pid));
+            let name = if raw_name.is_empty() {
+                format!("Process_{}", pid)
+            } else {
+                raw_name.to_string()
+            };
 
             let (tcp_count, udp_count) = sockets.map_or((0, 0), |s_list| {
                 let mut tcp = 0;
@@ -101,9 +144,6 @@ impl ProcessManager {
                 }
                 (tcp, udp)
             });
-
-            // Actual measured traffic from EStats / socket telemetry (NEVER fabricated)
-            let (down_sec, up_sec) = measured_traffic.get(&pid).copied().unwrap_or((0, 0));
 
             // Check PID reuse
             let tracked = tracker.entry(pid).or_insert_with(|| TrackedProcess {
@@ -121,16 +161,17 @@ impl ProcessManager {
                 tracked.total_upload = 0;
             }
 
-            tracked.total_download += down_sec;
-            tracked.total_upload += up_sec;
+            // Accumulate actual transferred delta bytes (not bytes/sec rate)
+            tracked.total_download += sample.down_delta_bytes;
+            tracked.total_upload += sample.up_delta_bytes;
 
             processes.push(ProcessNetworkInfo {
                 pid,
                 creation_time,
                 name,
                 exe_path,
-                download_bytes_sec: down_sec,
-                upload_bytes_sec: up_sec,
+                download_bytes_sec: sample.down_bps,
+                upload_bytes_sec: sample.up_bps,
                 total_download_bytes: tracked.total_download,
                 total_upload_bytes: tracked.total_upload,
                 connection_count: socket_count,
@@ -168,8 +209,8 @@ impl ProcessManager {
         unsafe {
             let handle: HANDLE = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
-                // Inaccessible or protected process (e.g. audiodg.exe, anti-cheat, protected kernel service)
-                return (0, format!("C:\\Windows\\System32\\process_{}.exe", pid));
+                // Inaccessible or protected process (e.g. PPL, anti-cheat): do not synthesize a fake path
+                return (0, String::new());
             }
 
             // 1. Get process creation time
@@ -193,7 +234,7 @@ impl ProcessManager {
             let path = if success != 0 && size > 0 {
                 String::from_utf16_lossy(&path_buf[..size as usize])
             } else {
-                format!("Process_{}.exe", pid)
+                String::new()
             };
 
             (create_ts, path)
