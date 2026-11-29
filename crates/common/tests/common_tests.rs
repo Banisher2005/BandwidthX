@@ -6,13 +6,21 @@ fn test_default_exclusive_state() {
     assert!(!state.is_active);
     assert!(state.target_pid.is_none());
     assert_eq!(state.allowed_exemptions.len(), 4);
-    assert!(state.allowed_exemptions.contains(&"svchost.exe".to_string()));
+    assert!(state
+        .allowed_exemptions
+        .contains(&"svchost.exe".to_string()));
 }
 
 #[test]
 fn test_guid_constants() {
-    assert_eq!(BANDWIDTHX_PROVIDER_GUID, "87b4699e-5bdf-4cb8-9b88-14f77c862bc1");
-    assert_eq!(BANDWIDTHX_SUBLAYER_GUID, "d0b27163-95d4-4a47-a7eb-29df34220aa5");
+    assert_eq!(
+        BANDWIDTHX_PROVIDER_GUID,
+        "87b4699e-5bdf-4cb8-9b88-14f77c862bc1"
+    );
+    assert_eq!(
+        BANDWIDTHX_SUBLAYER_GUID,
+        "d0b27163-95d4-4a47-a7eb-29df34220aa5"
+    );
     assert_eq!(BANDWIDTHX_IPC_PIPE_NAME, r"\\.\pipe\BandwidthX_IPC");
 }
 

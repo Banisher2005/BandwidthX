@@ -95,6 +95,7 @@ export const api = {
   deleteRule: (rule_id: string, exe_path: string) => invokeBackend<boolean>('delete_rule', { rule_id, exe_path }),
   emergencyRestore: () => invokeBackend<boolean>('emergency_restore'),
   getServiceStatus: () => invokeBackend<ServiceStatus>('get_service_status'),
+  startBandwidthXService: () => invokeBackend<boolean>('start_bandwidthx_service'),
   getAnalytics: (range: string) => invokeBackend<AnalyticsRecord[]>('get_analytics', { range }),
   exportAnalyticsCsv: (range: string) => invokeBackend<string>('export_analytics_csv', { range }),
   getSettings: () => invokeBackend<AppSettings>('get_settings'),
@@ -288,7 +289,7 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       timestamp: new Date().toISOString(),
     } as unknown as T;
   }
-  if (cmd === 'terminate_process' || cmd === 'stop_windows_service' || cmd === 'start_windows_service' || cmd === 'restart_windows_service') {
+  if (cmd === 'terminate_process' || cmd === 'stop_windows_service' || cmd === 'start_windows_service' || cmd === 'restart_windows_service' || cmd === 'start_bandwidthx_service') {
     return true as unknown as T;
   }
   if (cmd === 'get_settings') {

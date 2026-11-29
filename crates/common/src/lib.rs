@@ -225,14 +225,21 @@ pub enum IpcRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", content = "data")]
 pub enum IpcResponse {
-    Ok { message: String },
+    Ok {
+        message: String,
+    },
     Pong,
     Status(ServiceStatus),
     ExclusiveState(ExclusiveModeState),
-    FilterCount { count: u32 },
+    FilterCount {
+        count: u32,
+    },
     ProcessTelemetry {
         etw_active: bool,
         counters: Vec<PidByteCounter>,
     },
-    Error { code: u32, message: String },
+    Error {
+        code: u32,
+        message: String,
+    },
 }

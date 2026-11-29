@@ -1,10 +1,16 @@
 use bandwidthx_app_lib::network::NetworkTelemetryEngine;
 use bandwidthx_app_lib::storage::Database;
-use bandwidthx_common::{NetworkRule, RuleType, Direction};
+use bandwidthx_common::{Direction, NetworkRule, RuleType};
 
 #[test]
 fn test_sqlite_rules_and_analytics() {
-    let temp_db = std::env::temp_dir().join(format!("test_bandwidthx_{}.db", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let temp_db = std::env::temp_dir().join(format!(
+        "test_bandwidthx_{}.db",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     let db = Database::new(temp_db.clone()).expect("Init DB");
 
     // Test saving rule
@@ -27,7 +33,8 @@ fn test_sqlite_rules_and_analytics() {
     assert_eq!(rules[0].rule_type, RuleType::Block);
 
     // Test analytics logging
-    db.log_analytics("Spotify", &rule.executable_path, 1048576, 524288).expect("Log analytics");
+    db.log_analytics("Spotify", &rule.executable_path, 1048576, 524288)
+        .expect("Log analytics");
     let analytics = db.get_analytics("hourly").expect("Get analytics");
     assert_eq!(analytics.len(), 1);
 
@@ -44,15 +51,21 @@ fn test_sqlite_rules_and_analytics() {
 fn test_iphelper_live_telemetry() {
     let telemetry = NetworkTelemetryEngine::new();
     let stats = telemetry.poll_global_stats();
-    
+
     // On any active machine, bytes sent or received must be greater than zero or valid non-negative values
     assert!(stats.total_download_bytes > 0 || stats.total_upload_bytes > 0 || stats.is_connected);
     assert!(!stats.adapter_name.is_empty());
 
     // Test socket detection
     let (tcp, udp) = telemetry.get_active_socket_counts();
-    println!("Detected {} TCP sockets and {} UDP sockets on Windows system", tcp, udp);
-    assert!(tcp + udp > 0, "Should detect at least one socket on a running Windows OS");
+    println!(
+        "Detected {} TCP sockets and {} UDP sockets on Windows system",
+        tcp, udp
+    );
+    assert!(
+        tcp + udp > 0,
+        "Should detect at least one socket on a running Windows OS"
+    );
 }
 
 #[test]
@@ -73,8 +86,14 @@ fn test_sqlite_settings_persistence() {
     db.set_setting("theme", "system").expect("Set theme");
 
     let map = db.get_all_settings().expect("Get settings");
-    assert_eq!(map.get("selected_adapter").map(String::as_str), Some("Wi-Fi"));
-    assert_eq!(map.get("monitoring_interval_ms").map(String::as_str), Some("1000"));
+    assert_eq!(
+        map.get("selected_adapter").map(String::as_str),
+        Some("Wi-Fi")
+    );
+    assert_eq!(
+        map.get("monitoring_interval_ms").map(String::as_str),
+        Some("1000")
+    );
     assert_eq!(map.get("theme").map(String::as_str), Some("system"));
 
     let _ = std::fs::remove_file(temp_db);
@@ -92,9 +111,24 @@ fn test_sqlite_analytics_batch() {
     let db = Database::new(temp_db.clone()).expect("Init DB");
 
     let batch = vec![
-        ("chrome.exe".to_string(), r"C:\chrome.exe".to_string(), 1000u64, 200u64),
-        ("chrome.exe".to_string(), r"C:\chrome.exe".to_string(), 500u64, 100u64),
-        ("discord.exe".to_string(), r"C:\discord.exe".to_string(), 300u64, 400u64),
+        (
+            "chrome.exe".to_string(),
+            r"C:\chrome.exe".to_string(),
+            1000u64,
+            200u64,
+        ),
+        (
+            "chrome.exe".to_string(),
+            r"C:\chrome.exe".to_string(),
+            500u64,
+            100u64,
+        ),
+        (
+            "discord.exe".to_string(),
+            r"C:\discord.exe".to_string(),
+            300u64,
+            400u64,
+        ),
     ];
     db.log_analytics_batch(&batch).expect("Log analytics batch");
 
@@ -118,7 +152,10 @@ fn test_live_process_identity_resolution() {
     let mgr = CentralizedTelemetryManager::new(engine, proc_mgr);
     let snap = mgr.sample_fresh(None, &[]);
 
-    assert!(!snap.processes.is_empty(), "Expected active network processes");
+    assert!(
+        !snap.processes.is_empty(),
+        "Expected active network processes"
+    );
     let total = snap.processes.len().min(20);
     let mut named = 0usize;
     let mut with_icon = 0usize;
@@ -143,5 +180,8 @@ fn test_live_process_identity_resolution() {
         "Identity summary (first {} processes): named={}/{}, icons={}/{}",
         total, named, total, with_icon, total
     );
-    assert_eq!(named, total, "Every process must have a non-empty display_name");
+    assert_eq!(
+        named, total,
+        "Every process must have a non-empty display_name"
+    );
 }

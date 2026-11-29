@@ -8,13 +8,9 @@ export type PageType =
   | 'analytics' 
   | 'rules';
 
-export type RuleType = 
-  | 'allow' 
-  | 'block' 
-  | 'download_limit' 
-  | 'upload_limit' 
-  | 'bidirectional_limit' 
-  | 'priority' 
+export type RuleType =
+  | 'allow'
+  | 'block'
   | 'exclusive_exemption';
 
 export type Direction = 'inbound' | 'outbound' | 'both';

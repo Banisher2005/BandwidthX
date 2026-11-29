@@ -1,15 +1,15 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use parking_lot::RwLock;
-use tauri::State;
-use bandwidthx_common::{
-    ExclusiveModeState, GlobalNetworkStats, NetworkAdapterInfo, NetworkRule, ProcessNetworkInfo,
-    RuleType, ServiceStatus, TelemetrySnapshotPayload,
-};
 use crate::network::{CentralizedTelemetryManager, SpeedTestEngine, SpeedTestProgress};
 use crate::process::ProcessManager;
 use crate::service::{ServiceClient, WindowsServiceInfo, WindowsServiceManager};
 use crate::storage::Database;
+use bandwidthx_common::{
+    ExclusiveModeState, GlobalNetworkStats, NetworkAdapterInfo, NetworkRule, ProcessNetworkInfo,
+    RuleType, ServiceStatus, TelemetrySnapshotPayload,
+};
+use parking_lot::RwLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use tauri::State;
 
 pub struct AppState {
     pub centralized_telemetry: Arc<CentralizedTelemetryManager>,
@@ -113,7 +113,9 @@ pub fn set_telemetry_subscription(
     subscribed: bool,
     visible: bool,
 ) -> bool {
-    state.frontend_subscribed.store(subscribed, Ordering::SeqCst);
+    state
+        .frontend_subscribed
+        .store(subscribed, Ordering::SeqCst);
     state.window_visible.store(visible, Ordering::SeqCst);
     true
 }
@@ -281,6 +283,11 @@ pub fn get_service_status(state: State<'_, AppState>) -> ServiceStatus {
 }
 
 #[tauri::command]
+pub fn start_bandwidthx_service(state: State<'_, AppState>) -> Result<bool, String> {
+    state.windows_services.start_service("BandwidthX")
+}
+
+#[tauri::command]
 pub fn get_analytics(
     state: State<'_, AppState>,
     range: String,
@@ -289,10 +296,7 @@ pub fn get_analytics(
 }
 
 #[tauri::command]
-pub fn export_analytics_csv(
-    state: State<'_, AppState>,
-    _range: String,
-) -> Result<String, String> {
+pub fn export_analytics_csv(state: State<'_, AppState>, _range: String) -> Result<String, String> {
     state.db.export_csv().map_err(|e| e.to_string())
 }
 
@@ -324,7 +328,9 @@ pub fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) ->
     }
     if let Some(interval) = obj.get("monitoring_interval_ms").and_then(|v| v.as_u64()) {
         let clamped = interval.clamp(500, 10000);
-        state.monitoring_interval_ms.store(clamped, Ordering::SeqCst);
+        state
+            .monitoring_interval_ms
+            .store(clamped, Ordering::SeqCst);
     }
     true
 }

@@ -1,10 +1,10 @@
 use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
 use bandwidthx_common::{Direction, IpcRequest, NetworkRule, RuleType};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+use std::ffi::c_void;
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-use std::ffi::c_void;
 
 #[test]
 fn test_ipc_framing_and_bounds() {
@@ -67,11 +67,15 @@ fn test_chrome_vs_firefox_policy_matrix() {
 fn test_loopback_and_dns_exemption_contract() {
     let engine = HardenedWfpEngine::new();
     let state = engine.get_exclusive_state();
-    
+
     // Core Windows essential services must remain exempt by default
-    assert!(state.allowed_exemptions.contains(&"svchost.exe".to_string()));
+    assert!(state
+        .allowed_exemptions
+        .contains(&"svchost.exe".to_string()));
     assert!(state.allowed_exemptions.contains(&"lsass.exe".to_string()));
-    assert!(state.allowed_exemptions.contains(&"services.exe".to_string()));
+    assert!(state
+        .allowed_exemptions
+        .contains(&"services.exe".to_string()));
     assert_eq!(state.allowed_exemptions.len(), 4);
 }
 
@@ -114,20 +118,27 @@ fn test_pid_reuse_lifetime_invalidation() {
     }
 
     assert_eq!(tracker.download_bytes, 0);
-    assert_eq!(tracker.exe_path, r"C:\Program Files\Google\Chrome\Application\chrome.exe");
+    assert_eq!(
+        tracker.exe_path,
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    );
 }
 
 #[test]
 fn test_target_connection_survival_contract() {
     let engine = HardenedWfpEngine::new();
     let current_pid = std::process::id();
-    
+
     // Sockets belonging to current_pid (target app) and system processes must never be killed
     let exempt_pids = engine.get_system_exempt_pids();
     let report = engine.terminate_unpermitted_tcp_connections(current_pid, &exempt_pids);
-    
+
     // Verifies the method executes without crashing or deleting own sockets
-    let _ = (report.ipv4_terminated, report.ipv6_unmanaged, report.ipv4_failed);
+    let _ = (
+        report.ipv4_terminated,
+        report.ipv6_unmanaged,
+        report.ipv4_failed,
+    );
 }
 
 #[test]
@@ -169,7 +180,10 @@ fn test_named_pipe_sddl_generation() {
             &mut sd_size,
         );
 
-        assert_ne!(res, 0, "SDDL parsing must succeed for Administrator/LocalSystem DACL");
+        assert_ne!(
+            res, 0,
+            "SDDL parsing must succeed for Administrator/LocalSystem DACL"
+        );
         assert!(!p_sd.is_null(), "Security descriptor must not be null");
         LocalFree(p_sd);
     }

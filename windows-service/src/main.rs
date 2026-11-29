@@ -2,38 +2,35 @@ mod etw;
 
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, FILETIME, LocalFree, GetLastError};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, FILETIME, HANDLE};
 use windows_sys::Win32::Security::{
-    Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertSidToStringSidW},
-    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY, SECURITY_ATTRIBUTES,
-    CheckTokenMembership, AllocateAndInitializeSid, FreeSid, RevertToSelf,
-    GetKernelObjectSecurity, DACL_SECURITY_INFORMATION,
-    GetSecurityDescriptorDacl, GetAce, EqualSid,
-    ACL, ACCESS_ALLOWED_ACE,
-    SECURITY_NT_AUTHORITY,
+    AllocateAndInitializeSid,
+    Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW},
+    CheckTokenMembership, EqualSid, FreeSid, GetAce, GetKernelObjectSecurity,
+    GetSecurityDescriptorDacl, GetTokenInformation, RevertToSelf, TokenElevation,
+    ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, SECURITY_NT_AUTHORITY,
+    TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, ImpersonateNamedPipeClient};
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW, GetProcessTimes, WaitForSingleObject,
-};
 use windows_sys::Win32::System::Services::{
-    OpenSCManagerW, CreateServiceW, OpenServiceW, DeleteService, CloseServiceHandle,
-    StartServiceW, ControlService, QueryServiceStatusEx, QueryServiceConfig2W,
-    StartServiceCtrlDispatcherW, RegisterServiceCtrlHandlerExW, SetServiceStatus,
-    SERVICE_TABLE_ENTRYW, SERVICE_STATUS_HANDLE,
-    SC_MANAGER_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
-    SERVICE_ERROR_NORMAL, SERVICE_ALL_ACCESS, SERVICE_STOP,
-    SERVICE_CONTROL_STOP, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_INTERROGATE,
-    SERVICE_STATUS, SERVICE_STATUS_PROCESS, SC_STATUS_PROCESS_INFO,
-    SERVICE_STOPPED, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STOP_PENDING,
-    SERVICE_ACCEPT_STOP, SERVICE_ACCEPT_SHUTDOWN,
-    ChangeServiceConfig2W, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_FAILURE_ACTIONSW,
-    SC_ACTION, SC_ACTION_RESTART,
+    ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+    OpenSCManagerW, OpenServiceW, QueryServiceConfig2W, QueryServiceStatusEx,
+    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW,
+    SC_ACTION, SC_ACTION_RESTART, SC_MANAGER_ALL_ACCESS, SC_STATUS_PROCESS_INFO,
+    SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
+    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_RUNNING,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS,
+    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW,
+    SERVICE_WIN32_OWN_PROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+    WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 const DELETE: u32 = 0x00010000;
@@ -45,24 +42,24 @@ const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 
 use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
-use bandwidthx_common::{
-    BANDWIDTHX_IPC_PIPE_NAME, IpcRequest, IpcResponse, ServiceStatus
-};
+use bandwidthx_common::{IpcRequest, IpcResponse, ServiceStatus, BANDWIDTHX_IPC_PIPE_NAME};
 
 // ------------------------------------------------------------------------------------------------
 // Global State for Windows SCM Dispatcher & Service Control
 // ------------------------------------------------------------------------------------------------
 
 static SERVICE_STATUS_HANDLE_RAW: AtomicIsize = AtomicIsize::new(0);
-static SHUTDOWN_TX: parking_lot::Mutex<Option<tokio::sync::broadcast::Sender<()>>> = parking_lot::Mutex::new(None);
-static ACTIVE_ENGINE: parking_lot::RwLock<Option<Arc<HardenedWfpEngine>>> = parking_lot::RwLock::new(None);
+static SHUTDOWN_TX: parking_lot::Mutex<Option<tokio::sync::broadcast::Sender<()>>> =
+    parking_lot::Mutex::new(None);
+static ACTIVE_ENGINE: parking_lot::RwLock<Option<Arc<HardenedWfpEngine>>> =
+    parking_lot::RwLock::new(None);
 
 /// Updates the Windows Service Control Manager with current lifecycle state
 fn update_service_status(state: u32, win32_exit_code: u32, check_point: u32, wait_hint: u32) {
     let raw = SERVICE_STATUS_HANDLE_RAW.load(Ordering::SeqCst);
     if raw != 0 {
         let handle = raw as SERVICE_STATUS_HANDLE;
-        let mut status = SERVICE_STATUS {
+        let status = SERVICE_STATUS {
             dwServiceType: SERVICE_WIN32_OWN_PROCESS,
             dwCurrentState: state,
             dwControlsAccepted: match state {
@@ -75,7 +72,7 @@ fn update_service_status(state: u32, win32_exit_code: u32, check_point: u32, wai
             dwWaitHint: wait_hint,
         };
         unsafe {
-            SetServiceStatus(handle, &mut status);
+            SetServiceStatus(handle, &status);
         }
     }
 }
@@ -155,7 +152,11 @@ impl ValidatedProcess {
 /// Authoritatively validates a running process by opening a kernel handle,
 /// checking for a nonzero creation timestamp, verifying image path identity,
 /// and returning a `ValidatedProcess` that pins the PID against recycling.
-fn validate_running_process(pid: u32, claimed_creation_time: u64, claimed_path: &str) -> Result<ValidatedProcess, String> {
+fn validate_running_process(
+    pid: u32,
+    claimed_creation_time: u64,
+    claimed_path: &str,
+) -> Result<ValidatedProcess, String> {
     if claimed_path.is_empty() {
         return Err("Executable path cannot be empty".to_string());
     }
@@ -185,12 +186,23 @@ fn validate_running_process(pid: u32, claimed_creation_time: u64, claimed_path: 
         let mut kernel_time: FILETIME = std::mem::zeroed();
         let mut user_time: FILETIME = std::mem::zeroed();
 
-        if GetProcessTimes(handle, &mut creation_time, &mut exit_time, &mut kernel_time, &mut user_time) == 0 {
+        if GetProcessTimes(
+            handle,
+            &mut creation_time,
+            &mut exit_time,
+            &mut kernel_time,
+            &mut user_time,
+        ) == 0
+        {
             CloseHandle(handle);
-            return Err(format!("Failed to retrieve process lifetime metrics for PID {}", pid));
+            return Err(format!(
+                "Failed to retrieve process lifetime metrics for PID {}",
+                pid
+            ));
         }
 
-        let actual_ts = ((creation_time.dwHighDateTime as u64) << 32) | (creation_time.dwLowDateTime as u64);
+        let actual_ts =
+            ((creation_time.dwHighDateTime as u64) << 32) | (creation_time.dwLowDateTime as u64);
         if actual_ts != claimed_creation_time {
             CloseHandle(handle);
             return Err(format!(
@@ -206,7 +218,10 @@ fn validate_running_process(pid: u32, claimed_creation_time: u64, claimed_path: 
 
         if success == 0 || size == 0 {
             CloseHandle(handle);
-            return Err(format!("Failed to query process image name for PID {}", pid));
+            return Err(format!(
+                "Failed to query process image name for PID {}",
+                pid
+            ));
         }
 
         let actual_path = String::from_utf16_lossy(&path_buf[..size as usize]);
@@ -298,17 +313,16 @@ fn verify_pipe_security(pipe_handle: HANDLE) -> Result<(), std::io::Error> {
         let mut p_dacl: *mut ACL = std::ptr::null_mut();
         let mut dacl_defaulted: i32 = 0;
 
-        let get_dacl_res = GetSecurityDescriptorDacl(
-            p_sd,
-            &mut dacl_present,
-            &mut p_dacl,
-            &mut dacl_defaulted,
-        );
+        let get_dacl_res =
+            GetSecurityDescriptorDacl(p_sd, &mut dacl_present, &mut p_dacl, &mut dacl_defaulted);
 
         if get_dacl_res == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                format!("Failed to retrieve DACL from security descriptor: {}", std::io::Error::last_os_error()),
+                format!(
+                    "Failed to retrieve DACL from security descriptor: {}",
+                    std::io::Error::last_os_error()
+                ),
             ));
         }
 
@@ -329,29 +343,44 @@ fn verify_pipe_security(pipe_handle: HANDLE) -> Result<(), std::io::Error> {
         }
 
         // Initialize well-known SIDs for comparison
-        let mut nt_authority = SECURITY_NT_AUTHORITY;
+        let nt_authority = SECURITY_NT_AUTHORITY;
         let mut admin_sid: *mut c_void = std::ptr::null_mut();
         let sid_admin_ok = AllocateAndInitializeSid(
-            &mut nt_authority,
+            &nt_authority,
             2,
             SECURITY_BUILTIN_DOMAIN_RID,
             DOMAIN_ALIAS_RID_ADMINS,
-            0, 0, 0, 0, 0, 0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
             &mut admin_sid,
         );
 
         let mut system_sid: *mut c_void = std::ptr::null_mut();
         let sid_system_ok = AllocateAndInitializeSid(
-            &mut nt_authority,
+            &nt_authority,
             1,
             18, // SECURITY_LOCAL_SYSTEM_RID
-            0, 0, 0, 0, 0, 0, 0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
             &mut system_sid,
         );
 
         if sid_admin_ok == 0 || sid_system_ok == 0 || admin_sid.is_null() || system_sid.is_null() {
-            if !admin_sid.is_null() { FreeSid(admin_sid); }
-            if !system_sid.is_null() { FreeSid(system_sid); }
+            if !admin_sid.is_null() {
+                FreeSid(admin_sid);
+            }
+            if !system_sid.is_null() {
+                FreeSid(system_sid);
+            }
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "Failed to allocate baseline validation SIDs",
@@ -378,7 +407,10 @@ fn verify_pipe_security(pipe_handle: HANDLE) -> Result<(), std::io::Error> {
                 FreeSid(system_sid);
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    format!("Rejecting unexpected ACE type {} at index {}", ace.Header.AceType, i),
+                    format!(
+                        "Rejecting unexpected ACE type {} at index {}",
+                        ace.Header.AceType, i
+                    ),
                 ));
             }
 
@@ -436,11 +468,12 @@ fn create_named_pipe_server(first_instance: bool) -> Result<NamedPipeServer, std
     options.first_pipe_instance(first_instance);
     options.max_instances(8);
 
-    let (mut sa, p_sd) = create_admin_security_attributes()
-        .ok_or_else(|| std::io::Error::new(
+    let (mut sa, p_sd) = create_admin_security_attributes().ok_or_else(|| {
+        std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "FATAL: Failed to generate secure SDDL security descriptor for Named Pipe"
-        ))?;
+            "FATAL: Failed to generate secure SDDL security descriptor for Named Pipe",
+        )
+    })?;
 
     let res = unsafe {
         options.create_with_security_attributes_raw(
@@ -490,8 +523,9 @@ impl Drop for ImpersonationGuard {
 
 /// Comprehensive client authentication & authorization.
 /// Validates both:
-/// 1. Windows Security Reference Monitor check via `ImpersonateNamedPipeClient` & `CheckTokenMembership` (BUILTIN\Administrators)
+/// 1. Windows Security Reference Monitor check via `ImpersonateNamedPipeClient` & `CheckTokenMembership` (`BUILTIN\Administrators`)
 /// 2. Client process token elevation check (`TokenElevation`)
+///
 /// Guarantees that `RevertToSelf()` runs on every return path via `ImpersonationGuard`.
 fn authorize_client(pipe_handle: HANDLE) -> Result<u32, String> {
     unsafe {
@@ -505,14 +539,19 @@ fn authorize_client(pipe_handle: HANDLE) -> Result<u32, String> {
         let guard = ImpersonationGuard::new(pipe_handle)?;
 
         // 3. Verify membership in BUILTIN\Administrators
-        let mut nt_authority = SECURITY_NT_AUTHORITY;
+        let nt_authority = SECURITY_NT_AUTHORITY;
         let mut admin_sid: *mut c_void = std::ptr::null_mut();
         let sid_ok = AllocateAndInitializeSid(
-            &mut nt_authority,
+            &nt_authority,
             2,
             SECURITY_BUILTIN_DOMAIN_RID,
             DOMAIN_ALIAS_RID_ADMINS,
-            0, 0, 0, 0, 0, 0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
             &mut admin_sid,
         );
 
@@ -526,13 +565,19 @@ fn authorize_client(pipe_handle: HANDLE) -> Result<u32, String> {
         drop(guard);
 
         if is_admin == 0 {
-            return Err("Client identity is not an authorized Administrator or LocalSystem".to_string());
+            return Err(
+                "Client identity is not an authorized Administrator or LocalSystem".to_string(),
+            );
         }
 
         // 4. Additionally verify client process token elevation
         let handle: HANDLE = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client_pid);
         if handle.is_null() {
-            return Err(format!("Client PID {} inaccessible: {}", client_pid, std::io::Error::last_os_error()));
+            return Err(format!(
+                "Client PID {} inaccessible: {}",
+                client_pid,
+                std::io::Error::last_os_error()
+            ));
         }
 
         let mut token: HANDLE = 0 as HANDLE;
@@ -584,7 +629,10 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     update_service_status(SERVICE_START_PENDING, 0, 1, 5000);
 
     // 2. Build Tokio multi-thread runtime
-    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(_) => {
             update_service_status(SERVICE_STOPPED, 1, 0, 0);
@@ -598,6 +646,8 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         *SHUTDOWN_TX.lock() = Some(shutdown_send);
 
         let engine = Arc::new(HardenedWfpEngine::new());
+        // Crash-recovery verification: ensure no stale dynamic state/filters remain at startup
+        engine.emergency_restore();
         *ACTIVE_ENGINE.write() = Some(Arc::clone(&engine));
 
         let etw_collector = match etw::EtwNetworkCollector::start() {
@@ -637,7 +687,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
             })
         ).await;
 
-        if let Err(_) = restore_res {
+        if restore_res.is_err() {
             eprintln!("[Service] Warning: Emergency restore timed out during service shutdown");
         }
     });
@@ -705,7 +755,10 @@ async fn run_ipc_server(
 
         let mut payload_buf = vec![0u8; frame_len];
         if let Err(e) = server.read_exact(&mut payload_buf).await {
-            eprintln!("[IPC] Failed to read full payload ({} bytes): {}", frame_len, e);
+            eprintln!(
+                "[IPC] Failed to read full payload ({} bytes): {}",
+                frame_len, e
+            );
             server = create_named_pipe_server(false)?;
             continue;
         }
@@ -761,7 +814,10 @@ async fn run_ipc_server(
                     IpcRequest::GetProcessTelemetry => {
                         if let Some(ref collector) = etw_collector {
                             let (etw_active, counters) = collector.snapshot_counters();
-                            IpcResponse::ProcessTelemetry { etw_active, counters }
+                            IpcResponse::ProcessTelemetry {
+                                etw_active,
+                                counters,
+                            }
                         } else {
                             IpcResponse::ProcessTelemetry {
                                 etw_active: false,
@@ -780,48 +836,78 @@ async fn run_ipc_server(
                         exemptions,
                     } => {
                         // Authoritative validation of running target process
-                        match validate_running_process(target_pid, target_creation_time, &target_exe_path) {
+                        match validate_running_process(
+                            target_pid,
+                            target_creation_time,
+                            &target_exe_path,
+                        ) {
                             Ok(validated_process) => {
                                 // Revalidate immediately before WFP filter commitment
-                                let enforce_res = validated_process.revalidate_and_enforce(|path, creation_time| {
-                                    engine_clone.enable_exclusive_mode(
-                                        target_pid,
-                                        creation_time,
-                                        path,
-                                        &target_app_name,
-                                        &exemptions,
-                                    )
-                                });
+                                let enforce_res = validated_process.revalidate_and_enforce(
+                                    |path, creation_time| {
+                                        engine_clone.enable_exclusive_mode(
+                                            target_pid,
+                                            creation_time,
+                                            path,
+                                            &target_app_name,
+                                            &exemptions,
+                                        )
+                                    },
+                                );
 
                                 match enforce_res {
                                     Ok(_) => IpcResponse::Ok {
-                                        message: format!("Exclusive Mode enabled for {} (PID {})", target_app_name, target_pid),
+                                        message: format!(
+                                            "Exclusive Mode enabled for {} (PID {})",
+                                            target_app_name, target_pid
+                                        ),
                                     },
-                                    Err(e) => IpcResponse::Error { code: 1, message: e },
+                                    Err(e) => IpcResponse::Error {
+                                        code: 1,
+                                        message: e,
+                                    },
                                 }
                             }
-                            Err(e) => IpcResponse::Error { code: 2, message: e },
+                            Err(e) => IpcResponse::Error {
+                                code: 2,
+                                message: e,
+                            },
                         }
                     }
                     IpcRequest::DisableExclusiveMode => {
                         engine_clone.disable_exclusive_mode();
-                        IpcResponse::Ok { message: "Exclusive Mode disabled".to_string() }
+                        IpcResponse::Ok {
+                            message: "Exclusive Mode disabled".to_string(),
+                        }
                     }
                     IpcRequest::ApplyRule { rule } => {
                         if rule.rule_type == bandwidthx_common::RuleType::Block && rule.enabled {
-                            match engine_clone.block_application(&rule.executable_path, &rule.app_name) {
-                                Ok(_) => IpcResponse::Ok { message: format!("Blocked {}", rule.app_name) },
-                                Err(e) => IpcResponse::Error { code: 3, message: e },
+                            match engine_clone
+                                .block_application(&rule.executable_path, &rule.app_name)
+                            {
+                                Ok(_) => IpcResponse::Ok {
+                                    message: format!("Blocked {}", rule.app_name),
+                                },
+                                Err(e) => IpcResponse::Error {
+                                    code: 3,
+                                    message: e,
+                                },
                             }
                         } else {
-                            IpcResponse::Ok { message: "Rule acknowledged".to_string() }
+                            IpcResponse::Ok {
+                                message: "Rule acknowledged".to_string(),
+                            }
                         }
                     }
                     IpcRequest::EmergencyRestore => {
                         engine_clone.emergency_restore();
-                        IpcResponse::Ok { message: "Emergency restore completed".to_string() }
+                        IpcResponse::Ok {
+                            message: "Emergency restore completed".to_string(),
+                        }
                     }
-                    _ => IpcResponse::Ok { message: "Command processed".to_string() },
+                    _ => IpcResponse::Ok {
+                        message: "Command processed".to_string(),
+                    },
                 }
             }
         };
@@ -846,13 +932,22 @@ fn install_service() -> Result<(), String> {
     let exe_str = format!("\"{}\"", exe_path.to_string_lossy());
     let exe_wide: Vec<u16> = exe_str.encode_utf16().chain(std::iter::once(0)).collect();
 
-    let service_name_wide: Vec<u16> = "BandwidthX".encode_utf16().chain(std::iter::once(0)).collect();
-    let display_name_wide: Vec<u16> = "BandwidthX Enforcement Service".encode_utf16().chain(std::iter::once(0)).collect();
+    let service_name_wide: Vec<u16> = "BandwidthX"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let display_name_wide: Vec<u16> = "BandwidthX Enforcement Service"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
-            return Err(format!("Failed to open SCM (Run as Administrator): {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Failed to open SCM (Run as Administrator): {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = CreateServiceW(
@@ -880,8 +975,14 @@ fn install_service() -> Result<(), String> {
 
         // Configure service failure recovery actions (Auto-restart after 5s and 10s)
         let mut actions = [
-            SC_ACTION { Type: SC_ACTION_RESTART, Delay: 5000 },
-            SC_ACTION { Type: SC_ACTION_RESTART, Delay: 10000 },
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 5000,
+            },
+            SC_ACTION {
+                Type: SC_ACTION_RESTART,
+                Delay: 10000,
+            },
             SC_ACTION { Type: 0, Delay: 0 },
         ];
         let mut failure_actions: SERVICE_FAILURE_ACTIONSW = std::mem::zeroed();
@@ -900,7 +1001,10 @@ fn install_service() -> Result<(), String> {
             DeleteService(service);
             CloseServiceHandle(service);
             CloseServiceHandle(scm);
-            return Err(format!("Failed to configure service failure recovery actions: {}", config_err));
+            return Err(format!(
+                "Failed to configure service failure recovery actions: {}",
+                config_err
+            ));
         }
 
         // Query and authoritatively verify the configured recovery actions from SCM
@@ -917,7 +1021,9 @@ fn install_service() -> Result<(), String> {
             DeleteService(service);
             CloseServiceHandle(service);
             CloseServiceHandle(scm);
-            return Err("Failed to query configured failure actions buffer size from SCM".to_string());
+            return Err(
+                "Failed to query configured failure actions buffer size from SCM".to_string(),
+            );
         }
 
         let mut config_buf = vec![0u8; bytes_needed as usize];
@@ -934,15 +1040,23 @@ fn install_service() -> Result<(), String> {
             DeleteService(service);
             CloseServiceHandle(service);
             CloseServiceHandle(scm);
-            return Err(format!("Failed to verify service recovery configuration: {}", query_err));
+            return Err(format!(
+                "Failed to verify service recovery configuration: {}",
+                query_err
+            ));
         }
 
         let verified_actions = &*(config_buf.as_ptr() as *const SERVICE_FAILURE_ACTIONSW);
-        if verified_actions.cActions != actions.len() as u32 || verified_actions.lpsaActions.is_null() {
+        if verified_actions.cActions != actions.len() as u32
+            || verified_actions.lpsaActions.is_null()
+        {
             DeleteService(service);
             CloseServiceHandle(service);
             CloseServiceHandle(scm);
-            return Err("Verification failed: SCM did not store the requested failure recovery actions".to_string());
+            return Err(
+                "Verification failed: SCM did not store the requested failure recovery actions"
+                    .to_string(),
+            );
         }
 
         CloseServiceHandle(service);
@@ -954,12 +1068,18 @@ fn install_service() -> Result<(), String> {
 }
 
 fn uninstall_service() -> Result<(), String> {
-    let service_name_wide: Vec<u16> = "BandwidthX".encode_utf16().chain(std::iter::once(0)).collect();
+    let service_name_wide: Vec<u16> = "BandwidthX"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
-            return Err(format!("Failed to open SCM (Run as Administrator): {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Failed to open SCM (Run as Administrator): {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = OpenServiceW(scm, service_name_wide.as_ptr(), SERVICE_STOP | DELETE);
@@ -986,12 +1106,18 @@ fn uninstall_service() -> Result<(), String> {
 }
 
 fn start_service() -> Result<(), String> {
-    let service_name_wide: Vec<u16> = "BandwidthX".encode_utf16().chain(std::iter::once(0)).collect();
+    let service_name_wide: Vec<u16> = "BandwidthX"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
-            return Err(format!("Failed to open SCM: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Failed to open SCM: {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = OpenServiceW(scm, service_name_wide.as_ptr(), SERVICE_ALL_ACCESS);
@@ -1020,12 +1146,18 @@ fn start_service() -> Result<(), String> {
 }
 
 fn stop_service() -> Result<(), String> {
-    let service_name_wide: Vec<u16> = "BandwidthX".encode_utf16().chain(std::iter::once(0)).collect();
+    let service_name_wide: Vec<u16> = "BandwidthX"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
-            return Err(format!("Failed to open SCM: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Failed to open SCM: {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = OpenServiceW(scm, service_name_wide.as_ptr(), SERVICE_STOP);
@@ -1055,12 +1187,18 @@ fn stop_service() -> Result<(), String> {
 }
 
 fn query_service_status() -> Result<(), String> {
-    let service_name_wide: Vec<u16> = "BandwidthX".encode_utf16().chain(std::iter::once(0)).collect();
+    let service_name_wide: Vec<u16> = "BandwidthX"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
-            return Err(format!("Failed to open SCM: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Failed to open SCM: {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = OpenServiceW(scm, service_name_wide.as_ptr(), SERVICE_ALL_ACCESS);
@@ -1107,12 +1245,16 @@ fn run_console_mode() -> Result<(), Box<dyn std::error::Error>> {
     println!("  DACL: Verified Builtin Administrators + LocalSystem");
     println!("======================================================");
 
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
     runtime.block_on(async {
         let (shutdown_send, shutdown_recv) = tokio::sync::broadcast::channel::<()>(1);
         *SHUTDOWN_TX.lock() = Some(shutdown_send);
 
         let engine = Arc::new(HardenedWfpEngine::new());
+        // Crash-recovery verification: ensure no stale dynamic state/filters remain at startup
+        engine.emergency_restore();
         *ACTIVE_ENGINE.write() = Some(Arc::clone(&engine));
 
         println!("✔ Listening for BandwidthX desktop connections on secured Named Pipe...");
@@ -1211,7 +1353,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if err == 1063 {
             return run_console_mode();
         } else {
-            eprintln!("StartServiceCtrlDispatcherW failed with error code: {}", err);
+            eprintln!(
+                "StartServiceCtrlDispatcherW failed with error code: {}",
+                err
+            );
             std::process::exit(3);
         }
     }

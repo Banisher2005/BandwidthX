@@ -299,6 +299,16 @@ export function App() {
     }
   }, [refreshTelemetry, showNotification]);
 
+  const handleStartService = useCallback(async () => {
+    try {
+      await api.startBandwidthXService();
+      showNotification('BandwidthX Enforcement Service started.');
+      refreshTelemetry();
+    } catch (err: unknown) {
+      showNotification(`Could not start service: ${getErrorMessage(err)}`);
+    }
+  }, [refreshTelemetry, showNotification]);
+
   const blockedCount = processes.filter((p) => p.is_blocked).length;
 
   return (
@@ -332,6 +342,26 @@ export function App() {
         />
 
         <main className="flex-1 overflow-y-auto p-5 bg-background">
+          {!serviceStatus.is_running && (
+            <div
+              role="alert"
+              className="mb-4 max-w-6xl mx-auto px-4 py-2.5 rounded-md bg-status-warning/10 border border-status-warning/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+            >
+              <div className="text-content-primary">
+                <span className="font-semibold">BandwidthX Service is offline.</span>{' '}
+                <span className="text-content-secondary">
+                  WFP enforcement and ETW kernel telemetry are unavailable until the service starts.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleStartService}
+                className="px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs shrink-0"
+              >
+                Start Service
+              </button>
+            </div>
+          )}
           {(currentPage === 'network' ||
             currentPage === 'overview' ||
             currentPage === 'analytics') && (

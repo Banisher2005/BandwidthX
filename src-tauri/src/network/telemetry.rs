@@ -1,13 +1,13 @@
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use parking_lot::{Mutex, RwLock};
 
-use bandwidthx_common::{GlobalNetworkStats, PidByteCounter, ProcessNetworkInfo};
 use crate::network::iphelper::{
     compute_ema, compute_rate_bps, NetworkTelemetryEngine, PidTrafficSample,
 };
 use crate::process::ProcessManager;
+use bandwidthx_common::{GlobalNetworkStats, PidByteCounter, ProcessNetworkInfo};
 
 const EMA_ALPHA: f64 = 0.3;
 
@@ -21,13 +21,15 @@ pub struct TelemetrySnapshot {
     pub timestamp: Instant,
 }
 
+type EtwSnapshotState = Option<(Instant, HashMap<u32, (u64, u64)>)>;
+
 pub struct CentralizedTelemetryManager {
     telemetry_engine: Arc<NetworkTelemetryEngine>,
     process_manager: Arc<ProcessManager>,
     cached_snapshot: RwLock<Option<TelemetrySnapshot>>,
     sampling_lock: Mutex<()>,
     ema_state: Mutex<(f64, f64)>,
-    etw_prev: Mutex<Option<(Instant, HashMap<u32, (u64, u64)>)>>,
+    etw_prev: Mutex<EtwSnapshotState>,
     pending_analytics: Mutex<HashMap<(String, String), (u64, u64)>>,
 }
 

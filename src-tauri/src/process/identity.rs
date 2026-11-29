@@ -33,9 +33,7 @@ use windows_sys::Win32::Security::WinTrust::{
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
-use windows_sys::Win32::Storage::Packaging::Appx::{
-    GetPackageFullName, GetPackagePathByFullName,
-};
+use windows_sys::Win32::Storage::Packaging::Appx::{GetPackageFullName, GetPackagePathByFullName};
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
     SC_ENUM_PROCESS_INFO, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_ACTIVE, SERVICE_WIN32,
@@ -70,9 +68,11 @@ struct VersionStrings {
     company_name: Option<String>,
 }
 
+type ScmServiceMap = HashMap<u32, Vec<(String, String)>>;
+
 pub struct ProcessIdentityResolver {
     exe_cache: Mutex<HashMap<(String, u64), CachedExeMetadata>>,
-    scm_cache: Mutex<(Instant, HashMap<u32, Vec<(String, String)>>)>,
+    scm_cache: Mutex<(Instant, ScmServiceMap)>,
     icon_cache_dir: Option<PathBuf>,
 }
 
@@ -215,7 +215,8 @@ impl ProcessIdentityResolver {
 
         let ver = read_version_strings(exe_path);
         let display_name = pick_friendly_name(&ver, exe_path);
-        let (signature_status, signer_name) = verify_file_signature(exe_path, ver.company_name.as_deref());
+        let (signature_status, signer_name) =
+            verify_file_signature(exe_path, ver.company_name.as_deref());
         let publisher = signer_name.or(ver.company_name);
         let icon_data_url = self.load_or_extract_icon(exe_path, mtime);
 
@@ -254,11 +255,11 @@ impl ProcessIdentityResolver {
 
     fn get_hosted_services_for_pid(&self, pid: u32) -> Vec<(String, String)> {
         let mut cache = self.scm_cache.lock();
-        if cache.0.elapsed() >= Duration::from_secs(10) || !cache.1.contains_key(&pid) {
-            if cache.0.elapsed() >= Duration::from_secs(2) {
-                cache.1 = query_active_services_by_pid();
-                cache.0 = Instant::now();
-            }
+        if (cache.0.elapsed() >= Duration::from_secs(10) || !cache.1.contains_key(&pid))
+            && cache.0.elapsed() >= Duration::from_secs(2)
+        {
+            cache.1 = query_active_services_by_pid();
+            cache.0 = Instant::now();
         }
         cache.1.get(&pid).cloned().unwrap_or_default()
     }
@@ -332,8 +333,11 @@ pub fn is_protected_process(pid: u32, exe_path: &str, raw_name: &str) -> bool {
 }
 
 pub fn clean_uwp_package_name(package_full_name: &str) -> String {
-    let base = package_full_name.split('_').next().unwrap_or(package_full_name);
-    let product_segment = base.split('.').last().unwrap_or(base);
+    let base = package_full_name
+        .split('_')
+        .next()
+        .unwrap_or(package_full_name);
+    let product_segment = base.split('.').next_back().unwrap_or(base);
     // Split PascalCase transitions (e.g., "WindowsCalculator" -> "Windows Calculator")
     let mut out = String::with_capacity(product_segment.len() + 4);
     let chars: Vec<char> = product_segment.chars().collect();
@@ -484,7 +488,10 @@ fn read_version_strings(exe_path: &str) -> VersionStrings {
     }
 }
 
-fn verify_file_signature(exe_path: &str, company_hint: Option<&str>) -> (SignatureStatus, Option<String>) {
+fn verify_file_signature(
+    exe_path: &str,
+    company_hint: Option<&str>,
+) -> (SignatureStatus, Option<String>) {
     let path_w = to_wide_null(exe_path);
 
     unsafe {
@@ -521,7 +528,9 @@ fn verify_file_signature(exe_path: &str, company_hint: Option<&str>) -> (Signatu
 
         if verify_res == 0 {
             let signer = extract_embedded_signer_name(&path_w);
-            let effective_publisher = signer.clone().or_else(|| company_hint.map(|s| s.to_string()));
+            let effective_publisher = signer
+                .clone()
+                .or_else(|| company_hint.map(|s| s.to_string()));
             let status = classify_signer(effective_publisher.as_deref());
             return (status, effective_publisher);
         }
@@ -643,31 +652,41 @@ unsafe fn verify_catalog_signature(
     let handle = file.as_raw_handle() as HANDLE;
 
     let mut cat_admin: isize = 0;
-    if CryptCATAdminAcquireContext2(&mut cat_admin, std::ptr::null(), std::ptr::null(), std::ptr::null(), 0) == 0 {
+    if CryptCATAdminAcquireContext2(
+        &mut cat_admin,
+        std::ptr::null(),
+        std::ptr::null(),
+        std::ptr::null(),
+        0,
+    ) == 0
+    {
         return None;
     }
 
     let mut hash_len: u32 = 0;
-    let _ = CryptCATAdminCalcHashFromFileHandle2(cat_admin, handle, &mut hash_len, std::ptr::null_mut(), 0);
+    let _ = CryptCATAdminCalcHashFromFileHandle2(
+        cat_admin,
+        handle,
+        &mut hash_len,
+        std::ptr::null_mut(),
+        0,
+    );
     if hash_len == 0 {
         CryptCATAdminReleaseContext(cat_admin, 0);
         return None;
     }
 
     let mut hash = vec![0u8; hash_len as usize];
-    if CryptCATAdminCalcHashFromFileHandle2(cat_admin, handle, &mut hash_len, hash.as_mut_ptr(), 0) == 0 {
+    if CryptCATAdminCalcHashFromFileHandle2(cat_admin, handle, &mut hash_len, hash.as_mut_ptr(), 0)
+        == 0
+    {
         CryptCATAdminReleaseContext(cat_admin, 0);
         return None;
     }
 
     let mut prev_cat: isize = 0;
-    let cat_info_handle = CryptCATAdminEnumCatalogFromHash(
-        cat_admin,
-        hash.as_ptr(),
-        hash_len,
-        0,
-        &mut prev_cat,
-    );
+    let cat_info_handle =
+        CryptCATAdminEnumCatalogFromHash(cat_admin, hash.as_ptr(), hash_len, 0, &mut prev_cat);
     if cat_info_handle == 0 {
         CryptCATAdminReleaseContext(cat_admin, 0);
         return None;
@@ -700,9 +719,7 @@ unsafe fn verify_catalog_signature(
     win_data.dwUIChoice = WTD_UI_NONE;
     win_data.fdwRevocationChecks = WTD_REVOCATION_CHECK_NONE;
     win_data.dwUnionChoice = WTD_CHOICE_CATALOG;
-    win_data.Anonymous = WINTRUST_DATA_0 {
-        pCatalog: &mut wci,
-    };
+    win_data.Anonymous = WINTRUST_DATA_0 { pCatalog: &mut wci };
     win_data.dwStateAction = WTD_STATEACTION_VERIFY;
 
     let verify_res = WinVerifyTrust(
@@ -757,7 +774,11 @@ fn extract_exe_icon_png(exe_path: &str) -> Option<Vec<u8>> {
 
         let hbm_color = icon_info.hbmColor;
         let hbm_mask = icon_info.hbmMask;
-        let target_bm = if !hbm_color.is_null() { hbm_color } else { hbm_mask };
+        let target_bm = if !hbm_color.is_null() {
+            hbm_color
+        } else {
+            hbm_mask
+        };
         if target_bm.is_null() {
             DestroyIcon(hicon);
             return None;
@@ -844,8 +865,8 @@ fn extract_exe_icon_png(exe_path: &str) -> Option<Vec<u8>> {
         }
 
         // Convert BGRA -> RGBA and handle legacy icons without alpha channel
-        let has_non_zero_alpha = rgba.chunks_exact(4).any(|px| px[3] != 0);
-        for (idx, px) in rgba.chunks_exact_mut(4).enumerate() {
+        let has_non_zero_alpha = rgba.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+        for (idx, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px.swap(0, 2); // B <-> R
             if !has_non_zero_alpha {
                 if has_mask {
@@ -946,7 +967,10 @@ fn resolve_uwp_package_info(pid: u32) -> Option<(String, String, Option<String>)
         if res != 0 {
             return None;
         }
-        let end = name_buf.iter().position(|&c| c == 0).unwrap_or(name_buf.len());
+        let end = name_buf
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(name_buf.len());
         let pkg_full = String::from_utf16_lossy(&name_buf[..end]);
         if pkg_full.is_empty() {
             return None;
@@ -958,8 +982,12 @@ fn resolve_uwp_package_info(pid: u32) -> Option<(String, String, Option<String>)
         let mut display = String::new();
         let mut publisher = None;
 
-        if GetPackagePathByFullName(pkg_full_w.as_ptr(), &mut path_len, path_buf.as_mut_ptr()) == 0 {
-            let pend = path_buf.iter().position(|&c| c == 0).unwrap_or(path_buf.len());
+        if GetPackagePathByFullName(pkg_full_w.as_ptr(), &mut path_len, path_buf.as_mut_ptr()) == 0
+        {
+            let pend = path_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(path_buf.len());
             let pkg_dir = String::from_utf16_lossy(&path_buf[..pend]);
             let manifest_path = Path::new(&pkg_dir).join("AppxManifest.xml");
             if let Ok(xml) = std::fs::read_to_string(manifest_path) {
@@ -1030,8 +1058,16 @@ mod tests {
     fn test_protected_process_rules() {
         assert!(is_protected_process(0, "", "System Idle Process"));
         assert!(is_protected_process(4, "", "System"));
-        assert!(is_protected_process(800, r"C:\Windows\System32\svchost.exe", "svchost.exe"));
-        assert!(is_protected_process(900, r"C:\Windows\System32\lsass.exe", "lsass.exe"));
+        assert!(is_protected_process(
+            800,
+            r"C:\Windows\System32\svchost.exe",
+            "svchost.exe"
+        ));
+        assert!(is_protected_process(
+            900,
+            r"C:\Windows\System32\lsass.exe",
+            "lsass.exe"
+        ));
         assert!(is_protected_process(1200, "", "audiodg.exe"));
         assert!(!is_protected_process(
             4560,
@@ -1071,7 +1107,11 @@ mod tests {
             let id = resolver.resolve(999999, svchost, "svchost.exe");
             assert!(id.is_protected);
             assert_eq!(id.signature_status, SignatureStatus::Microsoft);
-            assert!(id.icon_data_url.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+            assert!(id
+                .icon_data_url
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("data:image/png;base64,"));
         }
     }
 }

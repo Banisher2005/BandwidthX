@@ -1,28 +1,25 @@
+use crate::{ExclusiveModeState, TeardownReport, BANDWIDTHX_SUBLAYER_GUID};
+use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use parking_lot::Mutex;
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, SetTcpEntry, MIB_TCPROW_LH, TCP_TABLE_OWNER_PID_ALL,
 };
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
+    FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
+    FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0, FwpmTransactionCommit0,
+    FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_FILTER0,
+    FWPM_FILTER_CONDITION0, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+    FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_SESSION0,
+    FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0, FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB,
+    FWP_CONDITION_FLAG_IS_LOOPBACK, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET,
+};
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FwpmEngineOpen0, FwpmEngineClose0, FwpmSubLayerAdd0,
-    FwpmFilterAdd0, FwpmGetAppIdFromFileName0, FwpmFreeMemory0,
-    FwpmTransactionBegin0, FwpmTransactionCommit0, FwpmTransactionAbort0,
-    FWPM_SESSION0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER0, FWPM_FILTER0,
-    FWPM_FILTER_CONDITION0, FWP_ACTION_PERMIT, FWP_ACTION_BLOCK,
-    FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET, FWP_BYTE_BLOB,
-    FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-    FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
-    FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_CONDITION_FLAGS,
-    FWP_CONDITION_FLAG_IS_LOOPBACK,
-};
-use crate::{BANDWIDTHX_SUBLAYER_GUID, ExclusiveModeState, TeardownReport};
 
 // Fixed GUID for BandwidthX
 fn parse_guid(s: &str) -> GUID {
@@ -38,7 +35,9 @@ fn parse_guid(s: &str) -> GUID {
         data1: u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
         data2: u16::from_be_bytes([bytes[4], bytes[5]]),
         data3: u16::from_be_bytes([bytes[6], bytes[7]]),
-        data4: [bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]],
+        data4: [
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+        ],
     }
 }
 
@@ -125,7 +124,10 @@ impl HardenedWfpEngine {
             sublayer.subLayerKey = sublayer_guid;
             sublayer.weight = 0xF000;
 
-            let mut desc_wide: Vec<u16> = "BandwidthX ALE Sublayer".encode_utf16().chain(std::iter::once(0)).collect();
+            let mut desc_wide: Vec<u16> = "BandwidthX ALE Sublayer"
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
             sublayer.displayData.name = desc_wide.as_mut_ptr();
 
             let _ = FwpmSubLayerAdd0(h_engine, &sublayer, std::ptr::null_mut());
@@ -178,7 +180,10 @@ impl HardenedWfpEngine {
                 filter.weight.Anonymous.uint64 = &mut 15;
                 filter.action.r#type = FWP_ACTION_PERMIT;
 
-                let mut name_wide: Vec<u16> = "BandwidthX Loopback Permit".encode_utf16().chain(std::iter::once(0)).collect();
+                let mut name_wide: Vec<u16> = "BandwidthX Loopback Permit"
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
                 filter.displayData.name = name_wide.as_mut_ptr();
 
                 let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -194,7 +199,10 @@ impl HardenedWfpEngine {
                 let res = FwpmFilterAdd0(engine, &filter, std::ptr::null_mut(), &mut filter_id);
                 if res != 0 {
                     let _ = FwpmTransactionAbort0(engine);
-                    return Err(format!("Failed to add loopback permit filter: 0x{:08X}", res));
+                    return Err(format!(
+                        "Failed to add loopback permit filter: 0x{:08X}",
+                        res
+                    ));
                 }
                 added_ids.push(filter_id);
             }
@@ -208,7 +216,10 @@ impl HardenedWfpEngine {
                 filter.weight.Anonymous.uint64 = &mut 14;
                 filter.action.r#type = FWP_ACTION_PERMIT;
 
-                let mut name_wide: Vec<u16> = "BandwidthX DNS Permit".encode_utf16().chain(std::iter::once(0)).collect();
+                let mut name_wide: Vec<u16> = "BandwidthX DNS Permit"
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
                 filter.displayData.name = name_wide.as_mut_ptr();
 
                 let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -239,7 +250,11 @@ impl HardenedWfpEngine {
                     filter.weight.Anonymous.uint64 = &mut 13;
                     filter.action.r#type = FWP_ACTION_PERMIT;
 
-                    let mut name_wide: Vec<u16> = format!("BandwidthX DHCP Port {} Permit", dhcp_port).encode_utf16().chain(std::iter::once(0)).collect();
+                    let mut name_wide: Vec<u16> =
+                        format!("BandwidthX DHCP Port {} Permit", dhcp_port)
+                            .encode_utf16()
+                            .chain(std::iter::once(0))
+                            .collect();
                     filter.displayData.name = name_wide.as_mut_ptr();
 
                     let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -266,9 +281,12 @@ impl HardenedWfpEngine {
                 r"C:\Windows\System32\services.exe",
             ];
             for sys_path in &system_exes {
-                let sys_wide: Vec<u16> = sys_path.encode_utf16().chain(std::iter::once(0)).collect();
+                let sys_wide: Vec<u16> =
+                    sys_path.encode_utf16().chain(std::iter::once(0)).collect();
                 let mut sys_blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
-                if FwpmGetAppIdFromFileName0(sys_wide.as_ptr(), &mut sys_blob) == 0 && !sys_blob.is_null() {
+                if FwpmGetAppIdFromFileName0(sys_wide.as_ptr(), &mut sys_blob) == 0
+                    && !sys_blob.is_null()
+                {
                     for &layer in &layers {
                         let mut filter: FWPM_FILTER0 = std::mem::zeroed();
                         filter.layerKey = layer;
@@ -277,7 +295,11 @@ impl HardenedWfpEngine {
                         filter.weight.Anonymous.uint64 = &mut 10;
                         filter.action.r#type = FWP_ACTION_PERMIT;
 
-                        let mut name_wide: Vec<u16> = format!("BandwidthX System Service Permit: {}", sys_path).encode_utf16().chain(std::iter::once(0)).collect();
+                        let mut name_wide: Vec<u16> =
+                            format!("BandwidthX System Service Permit: {}", sys_path)
+                                .encode_utf16()
+                                .chain(std::iter::once(0))
+                                .collect();
                         filter.displayData.name = name_wide.as_mut_ptr();
 
                         let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -290,7 +312,8 @@ impl HardenedWfpEngine {
                         filter.numFilterConditions = 1;
 
                         let mut filter_id: u64 = 0;
-                        let res = FwpmFilterAdd0(engine, &filter, std::ptr::null_mut(), &mut filter_id);
+                        let res =
+                            FwpmFilterAdd0(engine, &filter, std::ptr::null_mut(), &mut filter_id);
                         if res == 0 {
                             added_ids.push(filter_id);
                         }
@@ -301,9 +324,14 @@ impl HardenedWfpEngine {
 
             // 4b. User-configured Allow-List Exemptions (Weight 12)
             for exempt_path in &custom_exemptions {
-                let ex_wide: Vec<u16> = exempt_path.encode_utf16().chain(std::iter::once(0)).collect();
+                let ex_wide: Vec<u16> = exempt_path
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
                 let mut ex_blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
-                if FwpmGetAppIdFromFileName0(ex_wide.as_ptr(), &mut ex_blob) == 0 && !ex_blob.is_null() {
+                if FwpmGetAppIdFromFileName0(ex_wide.as_ptr(), &mut ex_blob) == 0
+                    && !ex_blob.is_null()
+                {
                     for &layer in &layers {
                         let mut filter: FWPM_FILTER0 = std::mem::zeroed();
                         filter.layerKey = layer;
@@ -312,10 +340,11 @@ impl HardenedWfpEngine {
                         filter.weight.Anonymous.uint64 = &mut 12;
                         filter.action.r#type = FWP_ACTION_PERMIT;
 
-                        let mut name_wide: Vec<u16> = format!("BandwidthX Allow-List Permit: {}", exempt_path)
-                            .encode_utf16()
-                            .chain(std::iter::once(0))
-                            .collect();
+                        let mut name_wide: Vec<u16> =
+                            format!("BandwidthX Allow-List Permit: {}", exempt_path)
+                                .encode_utf16()
+                                .chain(std::iter::once(0))
+                                .collect();
                         filter.displayData.name = name_wide.as_mut_ptr();
 
                         let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -328,7 +357,8 @@ impl HardenedWfpEngine {
                         filter.numFilterConditions = 1;
 
                         let mut filter_id: u64 = 0;
-                        let res = FwpmFilterAdd0(engine, &filter, std::ptr::null_mut(), &mut filter_id);
+                        let res =
+                            FwpmFilterAdd0(engine, &filter, std::ptr::null_mut(), &mut filter_id);
                         if res == 0 {
                             added_ids.push(filter_id);
                         }
@@ -351,7 +381,10 @@ impl HardenedWfpEngine {
                     filter.weight.Anonymous.uint64 = &mut 15;
                     filter.action.r#type = FWP_ACTION_PERMIT;
 
-                    let mut name_wide: Vec<u16> = format!("BandwidthX Target Permit: {}", app_name).encode_utf16().chain(std::iter::once(0)).collect();
+                    let mut name_wide: Vec<u16> = format!("BandwidthX Target Permit: {}", app_name)
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
                     filter.displayData.name = name_wide.as_mut_ptr();
 
                     let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -387,7 +420,10 @@ impl HardenedWfpEngine {
                 filter.weight.Anonymous.uint64 = &mut 1;
                 filter.action.r#type = FWP_ACTION_BLOCK;
 
-                let mut name_wide: Vec<u16> = "BandwidthX Restrict All Other".encode_utf16().chain(std::iter::once(0)).collect();
+                let mut name_wide: Vec<u16> = "BandwidthX Restrict All Other"
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
                 filter.displayData.name = name_wide.as_mut_ptr();
 
                 let mut filter_id: u64 = 0;
@@ -402,7 +438,10 @@ impl HardenedWfpEngine {
             // Commit atomic transaction
             let commit_res = FwpmTransactionCommit0(engine);
             if commit_res != 0 {
-                return Err(format!("Failed to commit WFP transaction: 0x{:08X}", commit_res));
+                return Err(format!(
+                    "Failed to commit WFP transaction: 0x{:08X}",
+                    commit_res
+                ));
             }
         }
 
@@ -417,10 +456,12 @@ impl HardenedWfpEngine {
         if !custom_exempt_names.is_empty() {
             system_exempt_pids.extend(self.get_pids_for_exe_names(&custom_exempt_names));
         }
-        let teardown_report = self.terminate_unpermitted_tcp_connections(target_pid, &system_exempt_pids);
+        let teardown_report =
+            self.terminate_unpermitted_tcp_connections(target_pid, &system_exempt_pids);
 
         self.is_exclusive_active.store(true, Ordering::SeqCst);
-        self.active_filter_count.store(added_ids.len() as u32, Ordering::SeqCst);
+        self.active_filter_count
+            .store(added_ids.len() as u32, Ordering::SeqCst);
         *self.added_filter_ids.lock() = added_ids;
 
         let mut allowed_exemptions = vec![
@@ -439,7 +480,11 @@ impl HardenedWfpEngine {
         let state = ExclusiveModeState {
             is_active: true,
             target_pid: Some(target_pid),
-            target_creation_time: if target_creation_time > 0 { Some(target_creation_time) } else { None },
+            target_creation_time: if target_creation_time > 0 {
+                Some(target_creation_time)
+            } else {
+                None
+            },
             target_app_name: Some(app_name.to_string()),
             target_exe_path: Some(exe_path.to_string()),
             allowed_exemptions,
@@ -463,8 +508,13 @@ impl HardenedWfpEngine {
                 entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
                 if Process32FirstW(snapshot, &mut entry) != 0 {
                     loop {
-                        let name_len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                        let name = String::from_utf16_lossy(&entry.szExeFile[..name_len]).to_ascii_lowercase();
+                        let name_len = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let name = String::from_utf16_lossy(&entry.szExeFile[..name_len])
+                            .to_ascii_lowercase();
                         if lower_names.iter().any(|target| target == &name) {
                             pids.push(entry.th32ProcessID);
                         }
@@ -489,10 +539,15 @@ impl HardenedWfpEngine {
                 entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
                 if Process32FirstW(snapshot, &mut entry) != 0 {
                     loop {
-                        let name_len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                        let name_len = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
                         let name = String::from_utf16_lossy(&entry.szExeFile[..name_len]);
                         let lower = name.to_ascii_lowercase();
-                        if lower == "svchost.exe" || lower == "lsass.exe" || lower == "services.exe" {
+                        if lower == "svchost.exe" || lower == "lsass.exe" || lower == "services.exe"
+                        {
                             pids.push(entry.th32ProcessID);
                         }
                         if Process32NextW(snapshot, &mut entry) == 0 {
@@ -509,7 +564,11 @@ impl HardenedWfpEngine {
     /// Terminates established TCP sockets for unpermitted processes using SetTcpEntry.
     /// Strictly preserves target application sockets, system kernel, and exempt services.
     /// Returns TeardownReport surfacing terminated, failed, and unmanaged IPv6 counts.
-    pub fn terminate_unpermitted_tcp_connections(&self, permitted_pid: u32, exempt_pids: &[u32]) -> TeardownReport {
+    pub fn terminate_unpermitted_tcp_connections(
+        &self,
+        permitted_pid: u32,
+        exempt_pids: &[u32],
+    ) -> TeardownReport {
         let mut ipv4_terminated = 0;
         let mut ipv4_failed = 0;
         let mut ipv6_unmanaged = 0;
@@ -517,15 +576,34 @@ impl HardenedWfpEngine {
         unsafe {
             // 1. IPv4 TCP Connection Teardown
             let mut size: u32 = 0;
-            let _ = GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0);
+            let _ = GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET as u32,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            );
             if size > 0 {
                 let mut buffer = vec![0u8; size as usize];
-                if GetExtendedTcpTable(buffer.as_mut_ptr() as *mut _, &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_ALL, 0) == 0 {
+                if GetExtendedTcpTable(
+                    buffer.as_mut_ptr() as *mut _,
+                    &mut size,
+                    0,
+                    AF_INET as u32,
+                    TCP_TABLE_OWNER_PID_ALL,
+                    0,
+                ) == 0
+                {
                     let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCPROW_OWNER_PID_RAW;
+                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_TCPROW_OWNER_PID_RAW;
                     for row in std::slice::from_raw_parts(table, num) {
                         // STRICT EXCLUSION: Never terminate target app, system PIDs (0, 4), or exempt services
-                        if row.owning_pid == permitted_pid || row.owning_pid <= 4 || exempt_pids.contains(&row.owning_pid) {
+                        if row.owning_pid == permitted_pid
+                            || row.owning_pid <= 4
+                            || exempt_pids.contains(&row.owning_pid)
+                        {
                             continue;
                         }
 
@@ -561,14 +639,33 @@ impl HardenedWfpEngine {
 
             // 2. IPv6 Established Connection Inspection
             let mut size6: u32 = 0;
-            let _ = GetExtendedTcpTable(std::ptr::null_mut(), &mut size6, 0, AF_INET6 as u32, TCP_TABLE_OWNER_PID_ALL, 0);
+            let _ = GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size6,
+                0,
+                AF_INET6 as u32,
+                TCP_TABLE_OWNER_PID_ALL,
+                0,
+            );
             if size6 > 0 {
                 let mut buffer6 = vec![0u8; size6 as usize];
-                if GetExtendedTcpTable(buffer6.as_mut_ptr() as *mut _, &mut size6, 0, AF_INET6 as u32, TCP_TABLE_OWNER_PID_ALL, 0) == 0 {
+                if GetExtendedTcpTable(
+                    buffer6.as_mut_ptr() as *mut _,
+                    &mut size6,
+                    0,
+                    AF_INET6 as u32,
+                    TCP_TABLE_OWNER_PID_ALL,
+                    0,
+                ) == 0
+                {
                     let num6 = *(buffer6.as_ptr() as *const u32) as usize;
-                    let table6 = buffer6.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCP6ROW_OWNER_PID_RAW;
+                    let table6 = buffer6.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_TCP6ROW_OWNER_PID_RAW;
                     for row in std::slice::from_raw_parts(table6, num6) {
-                        if row.owning_pid == permitted_pid || row.owning_pid <= 4 || exempt_pids.contains(&row.owning_pid) {
+                        if row.owning_pid == permitted_pid
+                            || row.owning_pid <= 4
+                            || exempt_pids.contains(&row.owning_pid)
+                        {
                             continue;
                         }
                         if row.state == 5 {
@@ -619,7 +716,10 @@ impl HardenedWfpEngine {
                     filter.weight.Anonymous.uint64 = &mut 15;
                     filter.action.r#type = FWP_ACTION_BLOCK;
 
-                    let mut name_wide: Vec<u16> = format!("BandwidthX Block: {}", app_name).encode_utf16().chain(std::iter::once(0)).collect();
+                    let mut name_wide: Vec<u16> = format!("BandwidthX Block: {}", app_name)
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
                     filter.displayData.name = name_wide.as_mut_ptr();
 
                     let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
@@ -638,7 +738,9 @@ impl HardenedWfpEngine {
                         let _ = FwpmTransactionAbort0(engine);
                         return Err(format!("Failed to add block filter: 0x{:08X}", res));
                     }
-                    if primary_id == 0 { primary_id = filter_id; }
+                    if primary_id == 0 {
+                        primary_id = filter_id;
+                    }
                     self.added_filter_ids.lock().push(filter_id);
                 }
                 FwpmFreeMemory0(&mut app_id_blob as *mut _ as *mut *mut c_void);
@@ -649,7 +751,10 @@ impl HardenedWfpEngine {
 
             let commit_res = FwpmTransactionCommit0(engine);
             if commit_res != 0 {
-                return Err(format!("Failed to commit WFP transaction: 0x{:08X}", commit_res));
+                return Err(format!(
+                    "Failed to commit WFP transaction: 0x{:08X}",
+                    commit_res
+                ));
             }
         }
 

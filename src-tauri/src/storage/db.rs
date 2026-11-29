@@ -1,7 +1,7 @@
+use bandwidthx_common::{Direction, NetworkRule, RuleType};
 use rusqlite::{params, Connection, Result};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use bandwidthx_common::{NetworkRule, RuleType, Direction};
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -10,14 +10,16 @@ pub struct Database {
 impl Database {
     pub fn new(db_path: PathBuf) -> Result<Self> {
         let conn = Connection::open(db_path)?;
-        let db = Database { conn: Mutex::new(conn) };
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
         db.init_schema()?;
         Ok(db)
     }
 
     fn init_schema(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        
+
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS rules (
@@ -48,16 +50,16 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_analytics_time ON analytics(timestamp);
             CREATE INDEX IF NOT EXISTS idx_rules_exe ON rules(executable_path);
-            "#
+            "#,
         )?;
-        
+
         Ok(())
     }
 
     pub fn get_rules(&self) -> Result<Vec<NetworkRule>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, app_name, executable_path, rule_type, direction, limit_bytes_per_sec, enabled, created_at, updated_at FROM rules")?;
-        
+
         let rule_iter = stmt.query_map([], |row| {
             let rule_type_str: String = row.get(3)?;
             let direction_str: String = row.get(4)?;
@@ -94,10 +96,8 @@ impl Database {
         })?;
 
         let mut rules = Vec::new();
-        for r in rule_iter {
-            if let Ok(rule) = r {
-                rules.push(rule);
-            }
+        for rule in rule_iter.flatten() {
+            rules.push(rule);
         }
         Ok(rules)
     }
@@ -155,7 +155,13 @@ impl Database {
         Ok(rows > 0)
     }
 
-    pub fn log_analytics(&self, app_name: &str, exe_path: &str, down_bytes: u64, up_bytes: u64) -> Result<()> {
+    pub fn log_analytics(
+        &self,
+        app_name: &str,
+        exe_path: &str,
+        down_bytes: u64,
+        up_bytes: u64,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         conn.execute(
@@ -197,7 +203,9 @@ impl Database {
     pub fn get_all_settings(&self) -> Result<std::collections::HashMap<String, String>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         let mut map = std::collections::HashMap::new();
         for row in rows.flatten() {
             map.insert(row.0, row.1);
@@ -239,10 +247,8 @@ impl Database {
         })?;
 
         let mut res = Vec::new();
-        for item in iter {
-            if let Ok(v) = item {
-                res.push(v);
-            }
+        for v in iter.flatten() {
+            res.push(v);
         }
         Ok(res)
     }
@@ -250,7 +256,8 @@ impl Database {
     pub fn export_csv(&self) -> Result<String> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT app_name, executable_path, bytes_downloaded, bytes_uploaded, timestamp FROM analytics ORDER BY id DESC LIMIT 5000")?;
-        let mut csv = String::from("Application,ExecutablePath,BytesDownloaded,BytesUploaded,Timestamp\n");
+        let mut csv =
+            String::from("Application,ExecutablePath,BytesDownloaded,BytesUploaded,Timestamp\n");
 
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -259,7 +266,14 @@ impl Database {
             let down: i64 = row.get(2)?;
             let up: i64 = row.get(3)?;
             let time: String = row.get(4)?;
-            csv.push_str(&format!("\"{}\",\"{}\",{},{},\"{}\"\n", app.replace('"', "\"\""), path.replace('"', "\"\""), down, up, time));
+            csv.push_str(&format!(
+                "\"{}\",\"{}\",{},{},\"{}\"\n",
+                app.replace('"', "\"\""),
+                path.replace('"', "\"\""),
+                down,
+                up,
+                time
+            ));
         }
 
         Ok(csv)

@@ -11,17 +11,16 @@ use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
     CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
-    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0,
-    EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
-    PROCESSTRACE_HANDLE, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME,
-    TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
+    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1,
+    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, PROCESSTRACE_HANDLE,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, TRACE_LEVEL_INFORMATION,
+    WNODE_FLAG_TRACED_GUID,
 };
 
 pub const KERNEL_NETWORK_SESSION_NAME: &str = "BandwidthX_Kernel_Network";
 
 /// {7DD42A49-5329-4832-8DFD-43D979153A88} — Microsoft-Windows-Kernel-Network
-const KERNEL_NETWORK_PROVIDER_GUID: GUID =
-    GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
+const KERNEL_NETWORK_PROVIDER_GUID: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
 
 const KERNEL_NETWORK_KEYWORD_IPV4: u64 = 0x10;
 const KERNEL_NETWORK_KEYWORD_IPV6: u64 = 0x20;
@@ -55,7 +54,7 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 
 fn build_trace_properties(session_name_wide: &[u16]) -> Vec<u8> {
     let props_size = std::mem::size_of::<EVENT_TRACE_PROPERTIES>();
-    let name_bytes = session_name_wide.len() * std::mem::size_of::<u16>();
+    let name_bytes = std::mem::size_of_val(session_name_wide);
     let total_size = props_size + name_bytes;
     let mut buf = vec![0u8; total_size];
 
@@ -72,7 +71,11 @@ fn build_trace_properties(session_name_wide: &[u16]) -> Vec<u8> {
         props.LoggerNameOffset = props_size as u32;
 
         let name_dst = buf.as_mut_ptr().add(props_size) as *mut u16;
-        std::ptr::copy_nonoverlapping(session_name_wide.as_ptr(), name_dst, session_name_wide.len());
+        std::ptr::copy_nonoverlapping(
+            session_name_wide.as_ptr(),
+            name_dst,
+            session_name_wide.len(),
+        );
     }
 
     buf
@@ -110,10 +113,8 @@ unsafe extern "system" fn event_record_callback(event_record: *mut EVENT_RECORD)
         return;
     }
 
-    let user_data = std::slice::from_raw_parts(
-        record.UserData as *const u8,
-        record.UserDataLength as usize,
-    );
+    let user_data =
+        std::slice::from_raw_parts(record.UserData as *const u8, record.UserDataLength as usize);
     if let Some((pid, size, is_inbound)) =
         parse_kernel_network_event(record.EventHeader.EventDescriptor.Id, user_data)
     {
@@ -224,7 +225,9 @@ impl EtwNetworkCollector {
             .name("bandwidthx-etw".to_string())
             .spawn(move || {
                 let mut handles = [trace_handle];
-                let _ = unsafe { ProcessTrace(handles.as_mut_ptr(), 1, std::ptr::null(), std::ptr::null()) };
+                let _ = unsafe {
+                    ProcessTrace(handles.as_mut_ptr(), 1, std::ptr::null(), std::ptr::null())
+                };
                 active_for_thread.store(false, Ordering::SeqCst);
             })
             .map_err(|e| {
@@ -321,20 +324,47 @@ mod tests {
 
     #[test]
     fn test_parse_kernel_network_event_tcp_udp_v4_v6() {
-        assert_eq!(parse_kernel_network_event(10, &make_payload(1234, 512)), Some((1234, 512, false)));
-        assert_eq!(parse_kernel_network_event(11, &make_payload(1234, 2048)), Some((1234, 2048, true)));
-        assert_eq!(parse_kernel_network_event(26, &make_payload(444, 128)), Some((444, 128, false)));
-        assert_eq!(parse_kernel_network_event(27, &make_payload(444, 256)), Some((444, 256, true)));
-        assert_eq!(parse_kernel_network_event(42, &make_payload(888, 64)), Some((888, 64, false)));
-        assert_eq!(parse_kernel_network_event(43, &make_payload(888, 96)), Some((888, 96, true)));
-        assert_eq!(parse_kernel_network_event(58, &make_payload(999, 1200)), Some((999, 1200, false)));
-        assert_eq!(parse_kernel_network_event(59, &make_payload(999, 1400)), Some((999, 1400, true)));
+        assert_eq!(
+            parse_kernel_network_event(10, &make_payload(1234, 512)),
+            Some((1234, 512, false))
+        );
+        assert_eq!(
+            parse_kernel_network_event(11, &make_payload(1234, 2048)),
+            Some((1234, 2048, true))
+        );
+        assert_eq!(
+            parse_kernel_network_event(26, &make_payload(444, 128)),
+            Some((444, 128, false))
+        );
+        assert_eq!(
+            parse_kernel_network_event(27, &make_payload(444, 256)),
+            Some((444, 256, true))
+        );
+        assert_eq!(
+            parse_kernel_network_event(42, &make_payload(888, 64)),
+            Some((888, 64, false))
+        );
+        assert_eq!(
+            parse_kernel_network_event(43, &make_payload(888, 96)),
+            Some((888, 96, true))
+        );
+        assert_eq!(
+            parse_kernel_network_event(58, &make_payload(999, 1200)),
+            Some((999, 1200, false))
+        );
+        assert_eq!(
+            parse_kernel_network_event(59, &make_payload(999, 1400)),
+            Some((999, 1400, true))
+        );
     }
 
     #[test]
     fn test_parse_kernel_network_event_ignores_short_or_unrelated() {
         assert_eq!(parse_kernel_network_event(10, &[1, 2, 3]), None);
-        assert_eq!(parse_kernel_network_event(12, &make_payload(100, 500)), None); // Connect, not data
+        assert_eq!(
+            parse_kernel_network_event(12, &make_payload(100, 500)),
+            None
+        ); // Connect, not data
         assert_eq!(parse_kernel_network_event(11, &make_payload(100, 0)), None);
     }
 }

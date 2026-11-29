@@ -104,9 +104,11 @@ name = "bandwidthx-app"
 version = "3.0.0"
 dependencies = [
  "bandwidthx-common",
+ "base64 0.22.1",
  "chrono",
  "log",
  "parking_lot",
+ "png",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

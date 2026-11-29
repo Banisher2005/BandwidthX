@@ -1,18 +1,24 @@
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::windows::named_pipe::ClientOptions;
 use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
 use bandwidthx_common::{
-    BANDWIDTHX_IPC_PIPE_NAME, ExclusiveModeState, IpcRequest, IpcResponse, PidByteCounter,
-    ServiceStatus,
+    ExclusiveModeState, IpcRequest, IpcResponse, PidByteCounter, ServiceStatus,
+    BANDWIDTHX_IPC_PIPE_NAME,
 };
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::windows::named_pipe::ClientOptions;
 
 /// Authoritative client bridge communicating with the standalone BandwidthX Privileged Service.
 /// Silent local engine fallback is explicitly removed to ensure a single kernel enforcement authority.
 pub struct ServiceClient {
     // Fail-safe engine used exclusively for emergency local purge if service is halted
     failsafe_engine: HardenedWfpEngine,
+}
+
+impl Default for ServiceClient {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ServiceClient {
@@ -26,14 +32,25 @@ impl ServiceClient {
     pub async fn send_ipc_request(&self, request: &IpcRequest) -> Result<IpcResponse, String> {
         let mut client = match ClientOptions::new().open(BANDWIDTHX_IPC_PIPE_NAME) {
             Ok(pipe) => pipe,
-            Err(e) => return Err(format!("BandwidthX Service is offline or unreachable: {}", e)),
+            Err(e) => {
+                return Err(format!(
+                    "BandwidthX Service is offline or unreachable: {}",
+                    e
+                ))
+            }
         };
 
         let frame = encode_frame(request).map_err(|e| format!("IPC encoding error: {}", e))?;
-        client.write_all(&frame).await.map_err(|e| format!("IPC write error: {}", e))?;
+        client
+            .write_all(&frame)
+            .await
+            .map_err(|e| format!("IPC write error: {}", e))?;
 
         let mut len_buf = [0u8; 4];
-        client.read_exact(&mut len_buf).await.map_err(|e| format!("IPC read length error: {}", e))?;
+        client
+            .read_exact(&mut len_buf)
+            .await
+            .map_err(|e| format!("IPC read length error: {}", e))?;
         let len = u32::from_be_bytes(len_buf) as usize;
 
         if len > 1024 * 1024 {
@@ -41,7 +58,10 @@ impl ServiceClient {
         }
 
         let mut payload = vec![0u8; len];
-        client.read_exact(&mut payload).await.map_err(|e| format!("IPC read payload error: {}", e))?;
+        client
+            .read_exact(&mut payload)
+            .await
+            .map_err(|e| format!("IPC read payload error: {}", e))?;
 
         let mut full_frame = Vec::with_capacity(4 + len);
         full_frame.extend_from_slice(&len_buf);
@@ -58,7 +78,11 @@ impl ServiceClient {
         if let Ok(handle) = rt {
             let res = tokio::task::block_in_place(|| {
                 handle.block_on(async {
-                    tokio::time::timeout(Duration::from_millis(500), self.send_ipc_request(&IpcRequest::GetStatus)).await
+                    tokio::time::timeout(
+                        Duration::from_millis(500),
+                        self.send_ipc_request(&IpcRequest::GetStatus),
+                    )
+                    .await
                 })
             });
 
@@ -84,7 +108,11 @@ impl ServiceClient {
         if let Ok(handle) = rt {
             let res = tokio::task::block_in_place(|| {
                 handle.block_on(async {
-                    tokio::time::timeout(Duration::from_millis(500), self.send_ipc_request(&IpcRequest::GetExclusiveState)).await
+                    tokio::time::timeout(
+                        Duration::from_millis(500),
+                        self.send_ipc_request(&IpcRequest::GetExclusiveState),
+                    )
+                    .await
                 })
             });
 
@@ -139,7 +167,11 @@ impl ServiceClient {
 
         let response = tokio::task::block_in_place(|| {
             rt.block_on(async {
-                tokio::time::timeout(Duration::from_secs(3), self.send_ipc_request(&IpcRequest::DisableExclusiveMode)).await
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    self.send_ipc_request(&IpcRequest::DisableExclusiveMode),
+                )
+                .await
             })
         })
         .map_err(|_| "Timeout waiting for service to disable Exclusive Mode".to_string())?
@@ -171,7 +203,11 @@ impl ServiceClient {
 
         let response = tokio::task::block_in_place(|| {
             rt.block_on(async {
-                tokio::time::timeout(Duration::from_secs(3), self.send_ipc_request(&IpcRequest::ApplyRule { rule })).await
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    self.send_ipc_request(&IpcRequest::ApplyRule { rule }),
+                )
+                .await
             })
         })
         .map_err(|_| "Timeout waiting for service to apply rule".to_string())?
@@ -198,7 +234,11 @@ impl ServiceClient {
             })
         });
 
-        if let Ok(Ok(IpcResponse::ProcessTelemetry { etw_active, counters })) = res {
+        if let Ok(Ok(IpcResponse::ProcessTelemetry {
+            etw_active,
+            counters,
+        })) = res
+        {
             Some((etw_active, counters))
         } else {
             None
@@ -211,7 +251,11 @@ impl ServiceClient {
         if let Ok(handle) = rt {
             let _ = tokio::task::block_in_place(|| {
                 handle.block_on(async {
-                    tokio::time::timeout(Duration::from_secs(2), self.send_ipc_request(&IpcRequest::EmergencyRestore)).await
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        self.send_ipc_request(&IpcRequest::EmergencyRestore),
+                    )
+                    .await
                 })
             });
         }

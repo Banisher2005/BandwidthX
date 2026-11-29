@@ -1,15 +1,15 @@
-use std::collections::HashMap;
+use crate::network::iphelper::{PidTrafficSample, SocketInfo};
+use crate::process::identity::ProcessIdentityResolver;
+use bandwidthx_common::ProcessNetworkInfo;
 use parking_lot::Mutex;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, FILETIME};
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, GetProcessTimes
-};
+use std::collections::HashMap;
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use bandwidthx_common::ProcessNetworkInfo;
-use crate::network::iphelper::{PidTrafficSample, SocketInfo};
-use crate::process::identity::ProcessIdentityResolver;
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 struct TrackedProcess {
     creation_time: u64,
@@ -73,7 +73,11 @@ impl ProcessManager {
             if Process32FirstW(snapshot, &mut entry) != 0 {
                 loop {
                     let pid = entry.th32ProcessID;
-                    let name_len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                    let name_len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
                     let name = String::from_utf16_lossy(&entry.szExeFile[..name_len]);
 
                     current_snapshot_pids.push(pid);
@@ -90,7 +94,8 @@ impl ProcessManager {
         let mut tracker = self.process_tracker.lock();
 
         // Evict processes from tracker that no longer exist (process termination handling)
-        let current_pid_set: std::collections::HashSet<u32> = current_snapshot_pids.iter().copied().collect();
+        let current_pid_set: std::collections::HashSet<u32> =
+            current_snapshot_pids.iter().copied().collect();
         tracker.retain(|pid, _| current_pid_set.contains(pid));
 
         for pid in current_snapshot_pids {
@@ -119,10 +124,13 @@ impl ProcessManager {
             // Query process creation time to protect against PID reuse
             let (creation_time, exe_path) = self.get_process_identity(pid);
 
-            let is_exclusive = exclusive_target_path
-                .map_or(false, |t| !t.is_empty() && !exe_path.is_empty() && exe_path.eq_ignore_ascii_case(t));
+            let is_exclusive = exclusive_target_path.is_some_and(|t| {
+                !t.is_empty() && !exe_path.is_empty() && exe_path.eq_ignore_ascii_case(t)
+            });
             let is_blocked = !exe_path.is_empty()
-                && blocked_paths.iter().any(|b| exe_path.eq_ignore_ascii_case(b));
+                && blocked_paths
+                    .iter()
+                    .any(|b| exe_path.eq_ignore_ascii_case(b));
 
             if socket_count == 0
                 && sample.down_delta_bytes == 0
@@ -143,7 +151,11 @@ impl ProcessManager {
                 let mut tcp = 0;
                 let mut udp = 0;
                 for s in s_list {
-                    if s.protocol == "TCP" { tcp += 1; } else { udp += 1; }
+                    if s.protocol == "TCP" {
+                        tcp += 1;
+                    } else {
+                        udp += 1;
+                    }
                 }
                 (tcp, udp)
             });
@@ -157,7 +169,10 @@ impl ProcessManager {
             });
 
             // If creation time changed, PID was recycled by the OS!
-            if tracked.creation_time != 0 && creation_time != 0 && tracked.creation_time != creation_time {
+            if tracked.creation_time != 0
+                && creation_time != 0
+                && tracked.creation_time != creation_time
+            {
                 tracked.creation_time = creation_time;
                 tracked.exe_path = exe_path.clone();
                 tracked.total_download = 0;
@@ -231,7 +246,14 @@ impl ProcessManager {
             let mut kernel_time: FILETIME = std::mem::zeroed();
             let mut user_time: FILETIME = std::mem::zeroed();
 
-            let create_ts = if GetProcessTimes(handle, &mut creation_time, &mut exit_time, &mut kernel_time, &mut user_time) != 0 {
+            let create_ts = if GetProcessTimes(
+                handle,
+                &mut creation_time,
+                &mut exit_time,
+                &mut kernel_time,
+                &mut user_time,
+            ) != 0
+            {
                 ((creation_time.dwHighDateTime as u64) << 32) | (creation_time.dwLowDateTime as u64)
             } else {
                 0
@@ -266,13 +288,21 @@ impl ProcessManager {
 
         unsafe {
             use windows_sys::Win32::System::Threading::{
-                PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+                TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE,
             };
 
             // Open with minimum required rights: PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
-            let handle: HANDLE = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | 0x00100000, 0, pid);
+            let handle: HANDLE = OpenProcess(
+                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | 0x00100000,
+                0,
+                pid,
+            );
             if handle.is_null() {
-                return Err(format!("Failed to open process PID {} for termination: {}", pid, std::io::Error::last_os_error()));
+                return Err(format!(
+                    "Failed to open process PID {} for termination: {}",
+                    pid,
+                    std::io::Error::last_os_error()
+                ));
             }
 
             // Verify process creation time if specified to prevent PID recycling race
@@ -282,8 +312,16 @@ impl ProcessManager {
                 let mut kernel_time: FILETIME = std::mem::zeroed();
                 let mut user_time: FILETIME = std::mem::zeroed();
 
-                if GetProcessTimes(handle, &mut creation_time, &mut exit_time, &mut kernel_time, &mut user_time) != 0 {
-                    let actual_ts = ((creation_time.dwHighDateTime as u64) << 32) | (creation_time.dwLowDateTime as u64);
+                if GetProcessTimes(
+                    handle,
+                    &mut creation_time,
+                    &mut exit_time,
+                    &mut kernel_time,
+                    &mut user_time,
+                ) != 0
+                {
+                    let actual_ts = ((creation_time.dwHighDateTime as u64) << 32)
+                        | (creation_time.dwLowDateTime as u64);
                     if actual_ts != claimed_creation_time {
                         CloseHandle(handle);
                         return Err(format!(
@@ -311,7 +349,10 @@ impl ProcessManager {
             if wait_res == 0 {
                 Ok(true)
             } else {
-                Err(format!("Process PID {} signaled termination, but did not exit cleanly within timeout", pid))
+                Err(format!(
+                    "Process PID {} signaled termination, but did not exit cleanly within timeout",
+                    pid
+                ))
             }
         }
     }

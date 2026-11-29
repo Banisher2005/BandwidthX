@@ -1,16 +1,18 @@
-use std::io::{self, Error, ErrorKind};
 use serde::{de::DeserializeOwned, Serialize};
+use std::io::{self, Error, ErrorKind};
 
 /// Maximum allowed IPC frame size (1 MB) to prevent denial of service
 pub const MAX_IPC_FRAME_SIZE: usize = 1024 * 1024;
 
 /// Encodes a message into length-prefixed bytes (4-byte big-endian length + JSON)
 pub fn encode_frame<T: Serialize>(msg: &T) -> io::Result<Vec<u8>> {
-    let json_bytes = serde_json::to_vec(msg)
-        .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
-    
+    let json_bytes = serde_json::to_vec(msg).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+
     if json_bytes.len() > MAX_IPC_FRAME_SIZE {
-        return Err(Error::new(ErrorKind::InvalidData, "Payload exceeds maximum frame size"));
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Payload exceeds maximum frame size",
+        ));
     }
 
     let len = json_bytes.len() as u32;
@@ -30,8 +32,7 @@ pub fn decode_frame<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
         return Err(Error::new(ErrorKind::UnexpectedEof, "Incomplete frame"));
     }
     let payload = &bytes[4..4 + len];
-    serde_json::from_slice(payload)
-        .map_err(|e| Error::new(ErrorKind::InvalidData, e))
+    serde_json::from_slice(payload).map_err(|e| Error::new(ErrorKind::InvalidData, e))
 }
 
 #[cfg(test)]
@@ -57,7 +58,10 @@ mod tests {
         let rframe = encode_frame(&resp).unwrap();
         let rdecoded: IpcResponse = decode_frame(&rframe).unwrap();
         match rdecoded {
-            IpcResponse::ProcessTelemetry { etw_active, counters } => {
+            IpcResponse::ProcessTelemetry {
+                etw_active,
+                counters,
+            } => {
                 assert!(etw_active);
                 assert_eq!(counters.len(), 1);
                 assert_eq!(counters[0].pid, 4242);

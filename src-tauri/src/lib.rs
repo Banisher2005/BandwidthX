@@ -4,10 +4,10 @@ pub mod process;
 pub mod service;
 pub mod storage;
 
+use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use parking_lot::RwLock;
 use tauri::{
     window::{Effect, EffectsBuilder},
     Emitter, Manager, Theme,
@@ -19,8 +19,38 @@ use process::ProcessManager;
 use service::{ServiceClient, WindowsServiceManager};
 use storage::Database;
 
+fn acquire_single_instance_or_focus_existing() -> Option<windows_sys::Win32::Foundation::HANDLE> {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    let mutex_name: Vec<u16> = "Local\\BandwidthX_SingleInstance\0"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
+        if !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+            let title: Vec<u16> = "BandwidthX\0".encode_utf16().collect();
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            windows_sys::Win32::Foundation::CloseHandle(handle);
+            return None;
+        }
+        Some(handle)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _instance_mutex = match acquire_single_instance_or_focus_existing() {
+        Some(h) => h,
+        None => return,
+    };
     let db_path = std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join("bandwidthx.db");
@@ -93,6 +123,7 @@ pub fn run() {
             commands::delete_rule,
             commands::emergency_restore,
             commands::get_service_status,
+            commands::start_bandwidthx_service,
             commands::get_analytics,
             commands::export_analytics_csv,
             commands::get_settings,
@@ -134,8 +165,7 @@ pub fn run() {
                         let win_vis = app_handle
                             .get_webview_window("main")
                             .map(|w| {
-                                !w.is_minimized().unwrap_or(false)
-                                    && w.is_visible().unwrap_or(true)
+                                !w.is_minimized().unwrap_or(false) && w.is_visible().unwrap_or(true)
                             })
                             .unwrap_or(true);
                         let user_vis = state.window_visible.load(Ordering::SeqCst) && win_vis;

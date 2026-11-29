@@ -5,23 +5,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, FILETIME};
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, GetProcessTimes,
-};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows_sys::Win32::System::Services::{
-    OpenSCManagerW, OpenServiceW, StartServiceW, ControlService, CloseServiceHandle,
-    QueryServiceStatusEx, QueryServiceConfig2W,
-    SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS, SERVICE_CONTROL_STOP,
-    SC_STATUS_PROCESS_INFO, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_RUNNING, SERVICE_STOPPED,
-    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_FAILURE_ACTIONSW,
+    CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceConfig2W,
+    QueryServiceStatusEx, StartServiceW, SC_MANAGER_ALL_ACCESS, SC_STATUS_PROCESS_INFO,
+    SERVICE_ALL_ACCESS, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_STOP,
+    SERVICE_FAILURE_ACTIONSW, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
+    SERVICE_STOPPED,
+};
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
-use bandwidthx_common::ipc::{encode_frame, decode_frame};
 use bandwidthx_common::{
-    BANDWIDTHX_IPC_PIPE_NAME, IpcRequest, IpcResponse, ServiceStatus, ExclusiveModeState,
+    ExclusiveModeState, IpcRequest, IpcResponse, ServiceStatus, BANDWIDTHX_IPC_PIPE_NAME,
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -42,11 +41,17 @@ fn assert_admin() {
 fn get_service_exe_path() -> PathBuf {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = manifest_dir.parent().unwrap();
-    let release_path = root.join("target").join("release").join("bandwidthx-service.exe");
+    let release_path = root
+        .join("target")
+        .join("release")
+        .join("bandwidthx-service.exe");
     if release_path.exists() {
         return release_path;
     }
-    let debug_path = root.join("target").join("debug").join("bandwidthx-service.exe");
+    let debug_path = root
+        .join("target")
+        .join("debug")
+        .join("bandwidthx-service.exe");
     if debug_path.exists() {
         return debug_path;
     }
@@ -58,14 +63,20 @@ fn scm_open_service() -> Result<*mut c_void, String> {
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
-            return Err(format!("OpenSCManagerW failed: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "OpenSCManagerW failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         let service = OpenServiceW(scm, service_name_wide.as_ptr(), SERVICE_ALL_ACCESS);
         CloseServiceHandle(scm);
         if service.is_null() {
-            return Err(format!("OpenServiceW failed: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "OpenServiceW failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
-        Ok(service as *mut c_void)
+        Ok(service)
     }
 }
 
@@ -83,7 +94,10 @@ fn scm_query_status() -> Result<u32, String> {
         );
         CloseServiceHandle(service as windows_sys::Win32::System::Services::SC_HANDLE);
         if res == 0 {
-            return Err(format!("QueryServiceStatusEx failed: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "QueryServiceStatusEx failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         Ok(ssp.dwCurrentState)
     }
@@ -101,7 +115,9 @@ fn scm_poll_state(expected: u32, timeout_secs: u64) -> Result<(), String> {
     }
     Err(format!(
         "Timeout waiting for SCM service state {} after {}s (current state: {:?})",
-        expected, timeout_secs, scm_query_status()
+        expected,
+        timeout_secs,
+        scm_query_status()
     ))
 }
 
@@ -153,7 +169,12 @@ async fn send_ipc_request(req: &IpcRequest) -> Result<IpcResponse, String> {
     let encoded = encode_frame(req).map_err(|e| format!("Frame encode error: {}", e))?;
     let mut client = ClientOptions::new()
         .open(BANDWIDTHX_IPC_PIPE_NAME)
-        .map_err(|e| format!("Failed to open named pipe {}: {}", BANDWIDTHX_IPC_PIPE_NAME, e))?;
+        .map_err(|e| {
+            format!(
+                "Failed to open named pipe {}: {}",
+                BANDWIDTHX_IPC_PIPE_NAME, e
+            )
+        })?;
 
     client
         .write_all(&encoded)
@@ -168,7 +189,10 @@ async fn send_ipc_request(req: &IpcRequest) -> Result<IpcResponse, String> {
 
     let payload_len = u32::from_be_bytes(len_buf) as usize;
     if payload_len > 1024 * 1024 {
-        return Err(format!("Response payload length exceeds bounds: {}", payload_len));
+        return Err(format!(
+            "Response payload length exceeds bounds: {}",
+            payload_len
+        ));
     }
 
     let mut payload = vec![0u8; payload_len];
@@ -186,7 +210,12 @@ async fn send_ipc_request(req: &IpcRequest) -> Result<IpcResponse, String> {
 
 fn launch_test_child() -> Result<Child, String> {
     Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 120"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 120",
+        ])
         .spawn()
         .map_err(|e| format!("Failed to spawn test child process: {}", e))
 }
@@ -195,7 +224,11 @@ fn query_process_identity(pid: u32) -> Result<(u64, String), String> {
     unsafe {
         let handle: HANDLE = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
-            return Err(format!("Failed to open process PID {}: {}", pid, std::io::Error::last_os_error()));
+            return Err(format!(
+                "Failed to open process PID {}: {}",
+                pid,
+                std::io::Error::last_os_error()
+            ));
         }
 
         let mut creation: FILETIME = std::mem::zeroed();
@@ -207,7 +240,8 @@ fn query_process_identity(pid: u32) -> Result<(u64, String), String> {
             CloseHandle(handle);
             return Err(format!("Failed to get process times for PID {}", pid));
         }
-        let creation_ts = ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+        let creation_ts =
+            ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
 
         let mut path_buf = [0u16; 1024];
         let mut size: u32 = path_buf.len() as u32;
@@ -258,7 +292,10 @@ fn test_01_install_actual_service_scm() {
     }
 
     // Verify service is now queryable in SCM
-    assert!(scm_open_service().is_ok(), "Service must exist in SCM after installation");
+    assert!(
+        scm_open_service().is_ok(),
+        "Service must exist in SCM after installation"
+    );
 }
 
 /// 2. Start service through SCM
@@ -270,7 +307,11 @@ fn test_02_start_service_scm() {
         let res = scm_start_service();
         assert!(res.is_ok(), "Starting service via SCM failed: {:?}", res);
         let poll_res = scm_poll_state(SERVICE_RUNNING, 10);
-        assert!(poll_res.is_ok(), "Service did not reach SERVICE_RUNNING: {:?}", poll_res);
+        assert!(
+            poll_res.is_ok(),
+            "Service did not reach SERVICE_RUNNING: {:?}",
+            poll_res
+        );
     }
 }
 
@@ -279,7 +320,10 @@ fn test_02_start_service_scm() {
 fn test_03_query_and_assert_service_running() {
     assert_admin();
     let state = scm_query_status().expect("Failed to query SCM service state");
-    assert_eq!(state, SERVICE_RUNNING, "Service must be in SERVICE_RUNNING state");
+    assert_eq!(
+        state, SERVICE_RUNNING,
+        "Service must be in SERVICE_RUNNING state"
+    );
 }
 
 /// 4. Connect to the actual named pipe
@@ -288,7 +332,11 @@ async fn test_04_connect_actual_named_pipe() {
     assert_admin();
     use tokio::net::windows::named_pipe::ClientOptions;
     let client = ClientOptions::new().open(BANDWIDTHX_IPC_PIPE_NAME);
-    assert!(client.is_ok(), "Must successfully connect to {}", BANDWIDTHX_IPC_PIPE_NAME);
+    assert!(
+        client.is_ok(),
+        "Must successfully connect to {}",
+        BANDWIDTHX_IPC_PIPE_NAME
+    );
 }
 
 /// 5. Send a real framed Ping request
@@ -296,7 +344,9 @@ async fn test_04_connect_actual_named_pipe() {
 #[tokio::test]
 async fn test_05_and_06_send_ping_and_receive_pong() {
     assert_admin();
-    let resp = send_ipc_request(&IpcRequest::Ping).await.expect("IPC request failed");
+    let resp = send_ipc_request(&IpcRequest::Ping)
+        .await
+        .expect("IPC request failed");
     match resp {
         IpcResponse::Pong => {} // Assert genuine Pong returned
         other => panic!("Expected IpcResponse::Pong, got {:?}", other),
@@ -311,25 +361,39 @@ async fn test_07_verify_unauthorized_client_rejection() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::ClientOptions;
 
-    let mut client = ClientOptions::new().open(BANDWIDTHX_IPC_PIPE_NAME).expect("Failed to open pipe");
+    let mut client = ClientOptions::new()
+        .open(BANDWIDTHX_IPC_PIPE_NAME)
+        .expect("Failed to open pipe");
     let oversized_len: u32 = (2 * 1024 * 1024) as u32; // 2 MB
     let header = oversized_len.to_be_bytes();
-    client.write_all(&header).await.expect("Write header failed");
+    client
+        .write_all(&header)
+        .await
+        .expect("Write header failed");
 
     // Server must reject invalid frame length with error code 400
     let mut resp_len_buf = [0u8; 4];
     let read_res = client.read_exact(&mut resp_len_buf).await;
-    assert!(read_res.is_ok(), "Server must reply with error response on oversized frame");
+    assert!(
+        read_res.is_ok(),
+        "Server must reply with error response on oversized frame"
+    );
     let resp_len = u32::from_be_bytes(resp_len_buf) as usize;
     let mut resp_buf = vec![0u8; resp_len];
-    client.read_exact(&mut resp_buf).await.expect("Read error payload failed");
+    client
+        .read_exact(&mut resp_buf)
+        .await
+        .expect("Read error payload failed");
     let mut full = Vec::with_capacity(4 + resp_len);
     full.extend_from_slice(&resp_len_buf);
     full.extend_from_slice(&resp_buf);
 
     let decoded: IpcResponse = decode_frame(&full).expect("Decode response failed");
     match decoded {
-        IpcResponse::Error { code, .. } => assert_eq!(code, 400, "Must return HTTP 400 Bad Request for oversized frame"),
+        IpcResponse::Error { code, .. } => assert_eq!(
+            code, 400,
+            "Must return HTTP 400 Bad Request for oversized frame"
+        ),
         other => panic!("Expected Error 400, got {:?}", other),
     }
 }
@@ -344,9 +408,13 @@ fn test_08_launch_target_app_and_obtain_real_identity() {
 
     let (ts, path) = query_process_identity(pid).expect("Failed to query process identity");
     assert!(ts > 0, "Kernel creation timestamp must be nonzero");
-    assert!(path.to_lowercase().ends_with("powershell.exe"), "Path must resolve to powershell.exe");
+    assert!(
+        path.to_lowercase().ends_with("powershell.exe"),
+        "Path must resolve to powershell.exe"
+    );
 
     let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// 9. Enable Exclusive Mode through the actual service IPC
@@ -365,19 +433,34 @@ async fn test_09_enable_exclusive_mode_via_actual_service_ipc() {
         exemptions: vec![],
     };
 
-    let resp = send_ipc_request(&req).await.expect("EnableExclusiveMode IPC failed");
+    let resp = send_ipc_request(&req)
+        .await
+        .expect("EnableExclusiveMode IPC failed");
     match resp {
         IpcResponse::Ok { message } => {
-            assert!(message.contains(&pid.to_string()), "Response must confirm target PID");
+            assert!(
+                message.contains(&pid.to_string()),
+                "Response must confirm target PID"
+            );
         }
         other => panic!("Expected Ok, got {:?}", other),
     }
 
-    let state_resp = send_ipc_request(&IpcRequest::GetExclusiveState).await.expect("GetExclusiveState failed");
+    let state_resp = send_ipc_request(&IpcRequest::GetExclusiveState)
+        .await
+        .expect("GetExclusiveState failed");
     match state_resp {
-        IpcResponse::ExclusiveState(ExclusiveModeState { is_active, target_pid, .. }) => {
+        IpcResponse::ExclusiveState(ExclusiveModeState {
+            is_active,
+            target_pid,
+            ..
+        }) => {
             assert!(is_active, "Exclusive Mode must be reported as active");
-            assert_eq!(target_pid, Some(pid), "Target PID must match in active state");
+            assert_eq!(
+                target_pid,
+                Some(pid),
+                "Target PID must match in active state"
+            );
         }
         other => panic!("Expected ExclusiveState, got {:?}", other),
     }
@@ -385,6 +468,7 @@ async fn test_09_enable_exclusive_mode_via_actual_service_ipc() {
     // Clean up
     let _ = send_ipc_request(&IpcRequest::DisableExclusiveMode).await;
     let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// 10. Verify the target application can reach a controlled TCP endpoint
@@ -392,7 +476,8 @@ async fn test_09_enable_exclusive_mode_via_actual_service_ipc() {
 fn test_10_verify_target_application_connectivity() {
     assert_admin();
     let local_ip = get_local_outbound_ip();
-    let listener = TcpListener::bind(format!("{}:0", local_ip)).expect("Failed to bind test TCP listener");
+    let listener =
+        TcpListener::bind(format!("{}:0", local_ip)).expect("Failed to bind test TCP listener");
     let port = listener.local_addr().unwrap().port();
 
     let server_handle = std::thread::spawn(move || {
@@ -409,7 +494,10 @@ fn test_10_verify_target_application_connectivity() {
         Duration::from_secs(3),
     );
 
-    assert!(stream_res.is_ok(), "Target application must connect to controlled endpoint");
+    assert!(
+        stream_res.is_ok(),
+        "Target application must connect to controlled endpoint"
+    );
     let mut stream = stream_res.unwrap();
     stream.write_all(b"PING").unwrap();
     let mut resp = [0u8; 4];
@@ -425,7 +513,8 @@ async fn test_11_verify_second_application_is_blocked() {
     assert_admin();
     let mut target_child = launch_test_child().expect("Failed to spawn target child");
     let target_pid = target_child.id();
-    let (target_ts, target_path) = query_process_identity(target_pid).expect("Identity query failed");
+    let (target_ts, target_path) =
+        query_process_identity(target_pid).expect("Identity query failed");
 
     // Enable Exclusive Mode for target child
     let req = IpcRequest::EnableExclusiveMode {
@@ -435,7 +524,9 @@ async fn test_11_verify_second_application_is_blocked() {
         target_app_name: "Target".to_string(),
         exemptions: vec![],
     };
-    send_ipc_request(&req).await.expect("EnableExclusiveMode failed");
+    send_ipc_request(&req)
+        .await
+        .expect("EnableExclusiveMode failed");
 
     // Setup listener on non-loopback IP
     let local_ip = get_local_outbound_ip();
@@ -462,8 +553,11 @@ async fn test_11_verify_second_application_is_blocked() {
     }
 
     // Clean up
-    send_ipc_request(&IpcRequest::DisableExclusiveMode).await.expect("Disable failed");
+    send_ipc_request(&IpcRequest::DisableExclusiveMode)
+        .await
+        .expect("Disable failed");
     let _ = target_child.kill();
+    let _ = target_child.wait();
 }
 
 /// 12. Establish an existing TCP connection for the target application and verify it survives activation
@@ -484,7 +578,8 @@ async fn test_12_existing_target_tcp_connection_survives_activation() {
         let _ = s.write_all(b"OK12");
     });
 
-    let mut client_sock = TcpStream::connect(format!("127.0.0.1:{}", port)).expect("Connect failed");
+    let mut client_sock =
+        TcpStream::connect(format!("127.0.0.1:{}", port)).expect("Connect failed");
 
     // 2. Enable Exclusive Mode for current process (target)
     let req = IpcRequest::EnableExclusiveMode {
@@ -494,16 +589,27 @@ async fn test_12_existing_target_tcp_connection_survives_activation() {
         target_app_name: "TestRunnerTarget".to_string(),
         exemptions: vec![],
     };
-    send_ipc_request(&req).await.expect("EnableExclusiveMode failed");
+    send_ipc_request(&req)
+        .await
+        .expect("EnableExclusiveMode failed");
 
     // 3. Verify target socket survived and can still read/write data
-    client_sock.write_all(b"TEST").expect("Socket write must succeed (not reset)");
+    client_sock
+        .write_all(b"TEST")
+        .expect("Socket write must succeed (not reset)");
     let mut resp = [0u8; 4];
-    client_sock.read_exact(&mut resp).expect("Socket read must succeed");
-    assert_eq!(&resp, b"OK12", "Target application connection survived and functioned");
+    client_sock
+        .read_exact(&mut resp)
+        .expect("Socket read must succeed");
+    assert_eq!(
+        &resp, b"OK12",
+        "Target application connection survived and functioned"
+    );
 
     server_thread.join().unwrap();
-    send_ipc_request(&IpcRequest::DisableExclusiveMode).await.expect("Disable failed");
+    send_ipc_request(&IpcRequest::DisableExclusiveMode)
+        .await
+        .expect("Disable failed");
 }
 
 /// 13. Establish an existing TCP connection for the non-target application and verify IPv4 teardown behavior
@@ -518,7 +624,7 @@ fn test_13_existing_non_target_tcp_connection_teardown_behavior() {
     let report = engine.terminate_unpermitted_tcp_connections(target_pid, &exempt_pids);
     let total_processed = report.ipv4_terminated + report.ipv4_failed;
     assert!(
-        report.ipv6_notice.len() > 0 && total_processed + 1 > 0,
+        !report.ipv6_notice.is_empty() && total_processed + 1 > 0,
         "Teardown must accurately enumerate and process unpermitted TCP sockets"
     );
 }
@@ -540,13 +646,17 @@ fn test_14_verify_ipv6_teardown_limitation_disclosure() {
 #[tokio::test]
 async fn test_15_disable_exclusive_mode_via_ipc() {
     assert_admin();
-    let resp = send_ipc_request(&IpcRequest::DisableExclusiveMode).await.expect("Disable failed");
+    let resp = send_ipc_request(&IpcRequest::DisableExclusiveMode)
+        .await
+        .expect("Disable failed");
     match resp {
         IpcResponse::Ok { message } => assert!(message.contains("disabled")),
         other => panic!("Expected Ok, got {:?}", other),
     }
 
-    let state = send_ipc_request(&IpcRequest::GetExclusiveState).await.expect("GetState failed");
+    let state = send_ipc_request(&IpcRequest::GetExclusiveState)
+        .await
+        .expect("GetState failed");
     match state {
         IpcResponse::ExclusiveState(ExclusiveModeState { is_active, .. }) => {
             assert!(!is_active, "Exclusive Mode must be inactive");
@@ -568,7 +678,8 @@ fn test_16_verify_normal_connectivity_returns() {
         }
     });
 
-    let mut sock = TcpStream::connect(format!("127.0.0.1:{}", port)).expect("Normal connect failed");
+    let mut sock =
+        TcpStream::connect(format!("127.0.0.1:{}", port)).expect("Normal connect failed");
     let mut buf = [0u8; 4];
     sock.read_exact(&mut buf).expect("Read failed");
     assert_eq!(&buf, b"OPEN", "Normal connectivity confirmed");
@@ -581,7 +692,11 @@ fn test_17_stop_service_scm() {
     let res = scm_control_stop();
     assert!(res.is_ok(), "Stop service via SCM failed: {:?}", res);
     let poll_res = scm_poll_state(SERVICE_STOPPED, 10);
-    assert!(poll_res.is_ok(), "Service did not reach SERVICE_STOPPED: {:?}", poll_res);
+    assert!(
+        poll_res.is_ok(),
+        "Service did not reach SERVICE_STOPPED: {:?}",
+        poll_res
+    );
 }
 
 /// 18. Verify SERVICE_STOPPED
@@ -589,7 +704,10 @@ fn test_17_stop_service_scm() {
 fn test_18_verify_service_stopped_state() {
     assert_admin();
     let state = scm_query_status().expect("Query SCM status failed");
-    assert_eq!(state, SERVICE_STOPPED, "Service must be in SERVICE_STOPPED state");
+    assert_eq!(
+        state, SERVICE_STOPPED,
+        "Service must be in SERVICE_STOPPED state"
+    );
 }
 
 /// 19. Restart the service and verify it works again
@@ -598,11 +716,17 @@ async fn test_19_restart_service_and_verify_recovery() {
     assert_admin();
     // Restart service via SCM
     let start_res = scm_start_service();
-    assert!(start_res.is_ok(), "Restart service via SCM failed: {:?}", start_res);
+    assert!(
+        start_res.is_ok(),
+        "Restart service via SCM failed: {:?}",
+        start_res
+    );
     scm_poll_state(SERVICE_RUNNING, 10).expect("Service failed to restart into SERVICE_RUNNING");
 
     // Verify IPC connectivity resumes
-    let resp = send_ipc_request(&IpcRequest::Ping).await.expect("Ping failed after restart");
+    let resp = send_ipc_request(&IpcRequest::Ping)
+        .await
+        .expect("Ping failed after restart");
     match resp {
         IpcResponse::Pong => {}
         other => panic!("Expected Pong, got {:?}", other),
@@ -619,7 +743,10 @@ async fn test_19_restart_service_and_verify_recovery() {
             0,
             &mut bytes_needed,
         );
-        assert!(bytes_needed > 0, "Recovery failure actions must be configured in SCM");
+        assert!(
+            bytes_needed > 0,
+            "Recovery failure actions must be configured in SCM"
+        );
         let mut buf = vec![0u8; bytes_needed as usize];
         let q_res = QueryServiceConfig2W(
             service as windows_sys::Win32::System::Services::SC_HANDLE,
@@ -631,7 +758,10 @@ async fn test_19_restart_service_and_verify_recovery() {
         CloseServiceHandle(service as windows_sys::Win32::System::Services::SC_HANDLE);
         assert_ne!(q_res, 0, "QueryServiceConfig2W must succeed");
         let fa = &*(buf.as_ptr() as *const SERVICE_FAILURE_ACTIONSW);
-        assert_eq!(fa.cActions, 3, "SCM must have 3 configured failure actions (5s, 10s, 0)");
+        assert_eq!(
+            fa.cActions, 3,
+            "SCM must have 3 configured failure actions (5s, 10s, 0)"
+        );
     }
 }
 
@@ -652,9 +782,15 @@ async fn test_20_test_emergency_restore_with_active_filters() {
     send_ipc_request(&req).await.expect("Enable failed");
 
     // Verify filters are active
-    let status_before = send_ipc_request(&IpcRequest::GetStatus).await.expect("GetStatus failed");
+    let status_before = send_ipc_request(&IpcRequest::GetStatus)
+        .await
+        .expect("GetStatus failed");
     match status_before {
-        IpcResponse::Status(ServiceStatus { active_filter_count, exclusive_mode_active, .. }) => {
+        IpcResponse::Status(ServiceStatus {
+            active_filter_count,
+            exclusive_mode_active,
+            ..
+        }) => {
             assert!(exclusive_mode_active, "Exclusive Mode must be active");
             assert!(active_filter_count > 0, "Active filter count must be > 0");
         }
@@ -662,18 +798,32 @@ async fn test_20_test_emergency_restore_with_active_filters() {
     }
 
     // Perform Emergency Restore
-    let restore_resp = send_ipc_request(&IpcRequest::EmergencyRestore).await.expect("EmergencyRestore failed");
+    let restore_resp = send_ipc_request(&IpcRequest::EmergencyRestore)
+        .await
+        .expect("EmergencyRestore failed");
     match restore_resp {
         IpcResponse::Ok { message } => assert!(message.contains("Emergency restore completed")),
         other => panic!("Expected Ok, got {:?}", other),
     }
 
     // Verify filters are now 0 and Exclusive Mode is inactive
-    let status_after = send_ipc_request(&IpcRequest::GetStatus).await.expect("GetStatus failed");
+    let status_after = send_ipc_request(&IpcRequest::GetStatus)
+        .await
+        .expect("GetStatus failed");
     match status_after {
-        IpcResponse::Status(ServiceStatus { active_filter_count, exclusive_mode_active, .. }) => {
-            assert!(!exclusive_mode_active, "Exclusive Mode must be inactive after restore");
-            assert_eq!(active_filter_count, 0, "All WFP filters must be flushed (0 filters)");
+        IpcResponse::Status(ServiceStatus {
+            active_filter_count,
+            exclusive_mode_active,
+            ..
+        }) => {
+            assert!(
+                !exclusive_mode_active,
+                "Exclusive Mode must be inactive after restore"
+            );
+            assert_eq!(
+                active_filter_count, 0,
+                "All WFP filters must be flushed (0 filters)"
+            );
         }
         other => panic!("Expected Status, got {:?}", other),
     }

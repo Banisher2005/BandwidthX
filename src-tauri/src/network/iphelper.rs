@@ -1,14 +1,14 @@
+use bandwidthx_common::{GlobalNetworkStats, NetworkAdapterInfo};
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
-use parking_lot::Mutex;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetBestInterface, GetExtendedTcpTable, GetExtendedUdpTable, GetIfTable2,
     GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, SetPerTcp6ConnectionEStats,
-    SetPerTcpConnectionEStats, SetTcpEntry, MIB_IF_TABLE2, MIB_TCP6ROW,
-    MIB_TCPROW_LH, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    SetPerTcpConnectionEStats, SetTcpEntry, MIB_IF_TABLE2, MIB_TCP6ROW, MIB_TCPROW_LH,
+    TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-use bandwidthx_common::{GlobalNetworkStats, NetworkAdapterInfo};
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub enum SocketTelemetryKey {
@@ -262,7 +262,8 @@ impl NetworkTelemetryEngine {
         unsafe {
             if GetIfTable2(&mut table_ptr) == 0 && !table_ptr.is_null() {
                 let table = &*table_ptr;
-                let rows = std::slice::from_raw_parts(table.Table.as_ptr(), table.NumEntries as usize);
+                let rows =
+                    std::slice::from_raw_parts(table.Table.as_ptr(), table.NumEntries as usize);
                 for row in rows {
                     // Exclude software loopback (24) and NDIS light-weight filter rows (bit 1 = FilterInterface)
                     let bitfield = row.InterfaceAndOperStatusFlags._bitfield;
@@ -273,7 +274,8 @@ impl NetworkTelemetryEngine {
                     let hardware_interface = (bitfield & 0x01) != 0;
                     let alias = utf16_array_to_string(&row.Alias);
                     let description = utf16_array_to_string(&row.Description);
-                    let is_virtual = is_virtual_adapter(row.Type, &alias, &description, hardware_interface);
+                    let is_virtual =
+                        is_virtual_adapter(row.Type, &alias, &description, hardware_interface);
                     let is_connected = row.OperStatus == 1;
 
                     out.push(EnumeratedRow {
@@ -300,7 +302,10 @@ impl NetworkTelemetryEngine {
                 .is_connected
                 .cmp(&a.info.is_connected)
                 .then_with(|| a.info.is_virtual.cmp(&b.info.is_virtual))
-                .then_with(|| (b.info.in_octets + b.info.out_octets).cmp(&(a.info.in_octets + a.info.out_octets)))
+                .then_with(|| {
+                    (b.info.in_octets + b.info.out_octets)
+                        .cmp(&(a.info.in_octets + a.info.out_octets))
+                })
         });
         out
     }
@@ -313,7 +318,10 @@ impl NetworkTelemetryEngine {
             .collect()
     }
 
-    fn choose_active_adapter(rows: &[EnumeratedRow], preference: &str) -> Option<NetworkAdapterInfo> {
+    fn choose_active_adapter(
+        rows: &[EnumeratedRow],
+        preference: &str,
+    ) -> Option<NetworkAdapterInfo> {
         if rows.is_empty() {
             return None;
         }
@@ -341,18 +349,26 @@ impl NetworkTelemetryEngine {
         }
 
         // Next: highest-traffic connected physical adapter
-        if let Some(found) = rows.iter().find(|r| r.info.is_connected && !r.info.is_virtual) {
+        if let Some(found) = rows
+            .iter()
+            .find(|r| r.info.is_connected && !r.info.is_virtual)
+        {
             return Some(found.info.clone());
         }
 
         // Fallback: if best interface is a connected VPN/tunnel, allow it rather than showing offline
         if best_ok && best_if_index != 0 {
-            if let Some(found) = rows.iter().find(|r| r.index == best_if_index && r.info.is_connected) {
+            if let Some(found) = rows
+                .iter()
+                .find(|r| r.index == best_if_index && r.info.is_connected)
+            {
                 return Some(found.info.clone());
             }
         }
 
-        rows.iter().find(|r| r.info.is_connected).map(|r| r.info.clone())
+        rows.iter()
+            .find(|r| r.info.is_connected)
+            .map(|r| r.info.clone())
     }
 
     /// Queries global interface throughput, TCP EStats, and all sockets in a single coordinated pass.
@@ -531,8 +547,8 @@ impl NetworkTelemetryEngine {
                 ) == 0
                 {
                     let num_entries = *(buffer4.as_ptr() as *const u32) as usize;
-                    let table_ptr =
-                        buffer4.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCPROW_OWNER_PID_RAW;
+                    let table_ptr = buffer4.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_TCPROW_OWNER_PID_RAW;
                     let rows = std::slice::from_raw_parts(table_ptr, num_entries);
 
                     for row in rows {
@@ -689,7 +705,8 @@ impl NetworkTelemetryEngine {
         }
 
         // Socket Lifetime Management: Evict sockets that are no longer active or older than 5s
-        cache.retain(|k, (_, _, t)| active_keys.contains(k) && now.duration_since(*t).as_secs() < 5);
+        cache
+            .retain(|k, (_, _, t)| active_keys.contains(k) && now.duration_since(*t).as_secs() < 5);
 
         let mut total_app_down = 0u64;
         let mut total_app_up = 0u64;
@@ -757,8 +774,8 @@ impl NetworkTelemetryEngine {
                 ) == 0
                 {
                     let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table =
-                        buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCPROW_OWNER_PID_RAW;
+                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_TCPROW_OWNER_PID_RAW;
                     for row in std::slice::from_raw_parts(table, num) {
                         let state = parse_tcp_state(row.state);
                         map.entry(row.owning_pid).or_default().push(SocketInfo {
@@ -797,8 +814,8 @@ impl NetworkTelemetryEngine {
                 ) == 0
                 {
                     let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table =
-                        buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCP6ROW_OWNER_PID_RAW;
+                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_TCP6ROW_OWNER_PID_RAW;
                     for row in std::slice::from_raw_parts(table, num) {
                         let state = parse_tcp_state(row.state);
                         map.entry(row.owning_pid).or_default().push(SocketInfo {
@@ -837,8 +854,8 @@ impl NetworkTelemetryEngine {
                 ) == 0
                 {
                     let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table =
-                        buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_UDPROW_OWNER_PID_RAW;
+                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_UDPROW_OWNER_PID_RAW;
                     for row in std::slice::from_raw_parts(table, num) {
                         map.entry(row.owning_pid).or_default().push(SocketInfo {
                             pid: row.owning_pid,
@@ -876,8 +893,8 @@ impl NetworkTelemetryEngine {
                 ) == 0
                 {
                     let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table =
-                        buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_UDP6ROW_OWNER_PID_RAW;
+                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                        as *const MIB_UDP6ROW_OWNER_PID_RAW;
                     for row in std::slice::from_raw_parts(table, num) {
                         map.entry(row.owning_pid).or_default().push(SocketInfo {
                             pid: row.owning_pid,

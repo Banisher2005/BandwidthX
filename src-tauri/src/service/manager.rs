@@ -1,15 +1,12 @@
-use std::ffi::c_void;
 use serde::{Deserialize, Serialize};
+use std::ffi::c_void;
 use windows_sys::Win32::System::Services::{
-    OpenSCManagerW, OpenServiceW, CloseServiceHandle, EnumServicesStatusExW,
-    QueryServiceConfigW, ControlService, StartServiceW,
-    SC_MANAGER_ENUMERATE_SERVICE, SC_MANAGER_CONNECT,
-    SERVICE_START, SERVICE_STOP, SERVICE_QUERY_CONFIG,
-    SERVICE_WIN32, SERVICE_STATE_ALL, SC_ENUM_PROCESS_INFO,
-    ENUM_SERVICE_STATUS_PROCESSW, QUERY_SERVICE_CONFIGW,
-    SERVICE_STATUS, SERVICE_CONTROL_STOP,
-    SERVICE_RUNNING, SERVICE_STOPPED, SERVICE_PAUSED,
-    SERVICE_START_PENDING, SERVICE_STOP_PENDING,
+    CloseServiceHandle, ControlService, EnumServicesStatusExW, OpenSCManagerW, OpenServiceW,
+    QueryServiceConfigW, StartServiceW, ENUM_SERVICE_STATUS_PROCESSW, QUERY_SERVICE_CONFIGW,
+    SC_ENUM_PROCESS_INFO, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_CONTROL_STOP,
+    SERVICE_PAUSED, SERVICE_QUERY_CONFIG, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING,
+    SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    SERVICE_WIN32,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -37,6 +34,12 @@ pub struct WindowsServiceInfo {
 
 pub struct WindowsServiceManager;
 
+impl Default for WindowsServiceManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WindowsServiceManager {
     pub fn new() -> Self {
         Self
@@ -50,10 +53,27 @@ impl WindowsServiceManager {
         // 1. Critical Protected Windows Infrastructure
         // These services are fundamental to OS stability, security, or WFP filtering.
         let protected_services = [
-            "rpcss", "dcomlaunch", "lsaps", "rpceptmapper", "samss", "eventlog",
-            "plugplay", "lanmanworkstation", "lanmanserver", "dhcp", "dnscache",
-            "wfpl2svc", "bfe", "mpssvc", "windefend", "securityhealthservice",
-            "sppsvc", "cryptsvc", "trustedinstaller", "netprofm", "nlasvc",
+            "rpcss",
+            "dcomlaunch",
+            "lsaps",
+            "rpceptmapper",
+            "samss",
+            "eventlog",
+            "plugplay",
+            "lanmanworkstation",
+            "lanmanserver",
+            "dhcp",
+            "dnscache",
+            "wfpl2svc",
+            "bfe",
+            "mpssvc",
+            "windefend",
+            "securityhealthservice",
+            "sppsvc",
+            "cryptsvc",
+            "trustedinstaller",
+            "netprofm",
+            "nlasvc",
             "bandwidthx", // BandwidthX itself
         ];
 
@@ -64,7 +84,9 @@ impl WindowsServiceManager {
         // 2. Classify based on binary path
         if let Some(path) = exe_path {
             let lower_path = path.to_ascii_lowercase();
-            if lower_path.contains(r"\windows\system32\") || lower_path.contains(r"\windows\syswow64\") {
+            if lower_path.contains(r"\windows\system32\")
+                || lower_path.contains(r"\windows\syswow64\")
+            {
                 return ServiceSafetyClassification::System;
             }
             if lower_path.contains(r"\program files") || lower_path.contains(r"\appdata\") {
@@ -87,7 +109,10 @@ impl WindowsServiceManager {
             );
 
             if scm.is_null() {
-                return Err(format!("OpenSCManager failed: {}", std::io::Error::last_os_error()));
+                return Err(format!(
+                    "OpenSCManager failed: {}",
+                    std::io::Error::last_os_error()
+                ));
             }
 
             let mut bytes_needed: u32 = 0;
@@ -190,7 +215,9 @@ impl WindowsServiceManager {
             } else if a.status != "Running" && b.status == "Running" {
                 std::cmp::Ordering::Greater
             } else {
-                a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase())
+                a.display_name
+                    .to_lowercase()
+                    .cmp(&b.display_name.to_lowercase())
             }
         });
 
@@ -200,11 +227,16 @@ impl WindowsServiceManager {
     /// Starts an authorized Windows service
     pub fn start_service(&self, service_name: &str) -> Result<bool, String> {
         let classification = Self::classify_service(service_name, None);
-        if classification == ServiceSafetyClassification::Protected && service_name.to_lowercase() != "bandwidthx" {
+        if classification == ServiceSafetyClassification::Protected
+            && service_name.to_lowercase() != "bandwidthx"
+        {
             return Err("Cannot modify protected core Windows service".to_string());
         }
 
-        let service_wide: Vec<u16> = service_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let service_wide: Vec<u16> = service_name
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
 
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
@@ -215,7 +247,10 @@ impl WindowsServiceManager {
             let service = OpenServiceW(scm, service_wide.as_ptr(), SERVICE_START);
             if service.is_null() {
                 CloseServiceHandle(scm);
-                return Err(format!("Access denied or service '{}' not found", service_name));
+                return Err(format!(
+                    "Access denied or service '{}' not found",
+                    service_name
+                ));
             }
 
             let res = StartServiceW(service, 0, std::ptr::null_mut());
@@ -235,10 +270,16 @@ impl WindowsServiceManager {
     pub fn stop_service(&self, service_name: &str) -> Result<bool, String> {
         let classification = Self::classify_service(service_name, None);
         if classification == ServiceSafetyClassification::Protected {
-            return Err(format!("Action blocked: '{}' is a protected Windows core service", service_name));
+            return Err(format!(
+                "Action blocked: '{}' is a protected Windows core service",
+                service_name
+            ));
         }
 
-        let service_wide: Vec<u16> = service_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let service_wide: Vec<u16> = service_name
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
 
         unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
@@ -249,7 +290,10 @@ impl WindowsServiceManager {
             let service = OpenServiceW(scm, service_wide.as_ptr(), SERVICE_STOP);
             if service.is_null() {
                 CloseServiceHandle(scm);
-                return Err(format!("Access denied or service '{}' not found", service_name));
+                return Err(format!(
+                    "Access denied or service '{}' not found",
+                    service_name
+                ));
             }
 
             let mut status: SERVICE_STATUS = std::mem::zeroed();
@@ -287,7 +331,10 @@ unsafe fn wide_ptr_to_string(ptr: *const u16) -> String {
 }
 
 unsafe fn query_service_details(scm: *mut c_void, service_name: &str) -> (Option<String>, String) {
-    let name_wide: Vec<u16> = service_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let name_wide: Vec<u16> = service_name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let service = OpenServiceW(scm as _, name_wide.as_ptr(), SERVICE_QUERY_CONFIG);
     if service.is_null() {
         return (None, "Unknown".to_string());
@@ -320,7 +367,8 @@ unsafe fn query_service_details(scm: *mut c_void, service_name: &str) -> (Option
         3 => "Manual",
         4 => "Disabled",
         _ => "Unknown",
-    }.to_string();
+    }
+    .to_string();
 
     let clean_path = if !path.is_empty() {
         let trimmed = path.trim_matches('"').to_string();

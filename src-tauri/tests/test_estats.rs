@@ -1,7 +1,6 @@
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL,
-    GetPerTcpConnectionEStats, SetPerTcpConnectionEStats,
-    MIB_TCPROW_LH,
+    GetExtendedTcpTable, GetPerTcpConnectionEStats, SetPerTcpConnectionEStats, MIB_TCPROW_LH,
+    TCP_TABLE_OWNER_PID_ALL,
 };
 use windows_sys::Win32::Networking::WinSock::AF_INET;
 
@@ -58,12 +57,14 @@ fn test_query_per_tcp_estats() {
             let num_entries = *(buffer.as_ptr() as *const u32) as usize;
             println!("Total TCP connections found: {}", num_entries);
 
-            let table_ptr = buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCPROW_OWNER_PID_RAW;
+            let table_ptr =
+                buffer.as_ptr().add(std::mem::size_of::<u32>()) as *const MIB_TCPROW_OWNER_PID_RAW;
             let rows = std::slice::from_raw_parts(table_ptr, num_entries);
 
             let mut checked = 0;
             for row in rows {
-                if row.state == 5 { // ESTABLISHED
+                if row.state == 5 {
+                    // ESTABLISHED
                     let mut mib_row: MIB_TCPROW_LH = std::mem::zeroed();
                     mib_row.Anonymous.dwState = row.state;
                     mib_row.dwLocalAddr = row.local_addr;
@@ -72,7 +73,9 @@ fn test_query_per_tcp_estats() {
                     mib_row.dwRemotePort = row.remote_port;
 
                     // Enable stats
-                    let mut rw = TCP_ESTATS_DATA_RW_v0 { enable_collection: 1 };
+                    let mut rw = TCP_ESTATS_DATA_RW_v0 {
+                        enable_collection: 1,
+                    };
                     let _ = SetPerTcpConnectionEStats(
                         &mib_row,
                         0, // TcpConnectionEstatsData
@@ -110,7 +113,10 @@ fn test_query_per_tcp_estats() {
                     }
                 }
             }
-            println!("Successfully read EStats from {} established TCP connections", checked);
+            println!(
+                "Successfully read EStats from {} established TCP connections",
+                checked
+            );
         }
     }
 }

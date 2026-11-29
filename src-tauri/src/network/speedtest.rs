@@ -1,8 +1,8 @@
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use parking_lot::RwLock;
-use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeedTestProgress {
@@ -45,6 +45,12 @@ pub struct SpeedTestEngine {
     cancel_flag: Arc<AtomicBool>,
 }
 
+impl Default for SpeedTestEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SpeedTestEngine {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
@@ -72,7 +78,10 @@ impl SpeedTestEngine {
         true
     }
 
-    pub async fn run_test(&self, custom_endpoint: Option<String>) -> Result<SpeedTestProgress, String> {
+    pub async fn run_test(
+        &self,
+        custom_endpoint: Option<String>,
+    ) -> Result<SpeedTestProgress, String> {
         self.cancel_flag.store(false, Ordering::SeqCst);
 
         let endpoint_base = custom_endpoint
@@ -118,7 +127,8 @@ impl SpeedTestEngine {
                 }
                 Err(e) => {
                     if i == 0 {
-                        let err_msg = format!("Network unreachable or invalid test endpoint: {}", e);
+                        let err_msg =
+                            format!("Network unreachable or invalid test endpoint: {}", e);
                         let mut p = self.progress.write();
                         p.is_running = false;
                         p.phase = "error".to_string();
@@ -189,7 +199,8 @@ impl SpeedTestEngine {
                         let cur_elapsed = dl_start.elapsed().as_secs_f64();
                         if cur_elapsed > 0.05 {
                             let cur_bps = (total_dl_bytes as f64 / cur_elapsed) as u64;
-                            let pct = 30 + ((total_dl_bytes as f64 / 15000000.0) * 35.0).min(35.0) as u32;
+                            let pct =
+                                30 + ((total_dl_bytes as f64 / 15000000.0) * 35.0).min(35.0) as u32;
                             let mut p = self.progress.write();
                             p.current_throughput_bps = cur_bps;
                             p.download_speed_bps = cur_bps;
@@ -233,7 +244,9 @@ impl SpeedTestEngine {
         let upload_payload = vec![0x58u8; 5 * 1024 * 1024]; // 5 MB
         let ul_start = Instant::now();
 
-        let ul_res = self.client.post(&upload_url)
+        let ul_res = self
+            .client
+            .post(&upload_url)
             .body(upload_payload)
             .send()
             .await;
