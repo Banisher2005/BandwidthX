@@ -1,168 +1,83 @@
-﻿# BandwidthX 3.0
+﻿# BandwidthX
 
-> **Your Network. Your Rules.**
+**Windows Traffic Monitor, App Firewall & Exclusive Mode Utility**
 
-BandwidthX is a high-performance Windows desktop networking utility engineered for real-time traffic monitoring, process-level telemetry, and kernel-enforced application bandwidth management.
+BandwidthX is a lightweight Windows desktop network monitor and application-level WFP firewall built with **Tauri 2 (Rust)**, **React 18 + TypeScript + Tailwind CSS**, and a privileged **`LocalSystem` Windows service** (`bandwidthx-service.exe`).
 
-BandwidthX 3.0 delivers a glassmorphic Windows 11 interface, real dual-stack network telemetry, a built-in Fast.com-inspired speed test engine, safe Windows services management, and its defining capability: **EXCLUSIVE MODE**.
-
----
-
-## Download for Windows
-
-| Asset | Link | Size | SHA-256 Checksum |
-| :--- | :--- | :--- | :--- |
-| **Official Installer (.exe)** | [**Download BandwidthX 3.0.0 Setup**](https://github.com/Banisher2005/BandwidthX/releases/download/v3.0.0/BandwidthX_3.0.0_x64-setup.exe) | ~3.88 MB (4,064,241 bytes) | `3C45CB52095DCCD9F628F61A4229FAB5DAE5C39070EE427EEE7D5C5CF94E6833` |
-| **GitHub Release** | [**BandwidthX 3.0.0 — Windows Release**](https://github.com/Banisher2005/BandwidthX/releases/tag/v3.0.0) | — | See release notes and checksum files |
-
-### Installation Instructions
-1. Download **`BandwidthX_3.0.0_x64-setup.exe`** from the link above.
-2. Run the installer and approve the Windows User Account Control (UAC) prompt. BandwidthX installs per-machine to configure Windows Filtering Platform policies.
-3. The installer registers and starts the privileged **BandwidthX** Windows service automatically.
-4. Launch BandwidthX from the Start Menu or Desktop.
-
-### Uninstallation
-To uninstall, open **Windows Settings → Apps → Installed apps → BandwidthX → Uninstall**. The uninstaller automatically stops and removes the BandwidthX service before removing application files. See [docs/INSTALLATION.md](docs/INSTALLATION.md) for full installation and service lifecycle details.
+> **Scope Notice**: BandwidthX focuses on **real-time traffic monitoring, per-application identification, application-level blocking (App Firewall), and Exclusive Bandwidth Mode** (blocking background applications at the WFP ALE layer while keeping a prioritized app and core OS services connected). Per-application rate limiting / QoS bandwidth throttling is **not implemented in user-mode WFP ALE filters** and remains on the future kernel callout driver roadmap only.
 
 ---
 
-## Basic Usage
+## Key Features
 
-- **Network Page**: Click **Start Speed Test** to measure latency, jitter, download, and upload speeds against high-speed CDN edges. View always-on real-time throughput on your active network interface with the 60-second rolling chart.
-- **Applications Page**: Inspect real per-process inbound and outbound speeds. Click **Block** to sever network access for any untrusted process, or **Terminate** with PID validation to stop runaway processes.
-- **Windows Services Page**: Browse system services categorized by safety levels (`Protected`, `System`, `User`). Critical core services are shielded against accidental stoppage.
-- **Exclusive Mode**: Choose a single game or critical process and enable Exclusive Mode. All background applications are restricted at the WFP ALE layer while preserving system networking (DNS, DHCP, loopback). Click **Emergency Restore** at any time to restore normal networking.
+### 1. Real-Time Network Telemetry (ETW + IP Helper)
+- **Kernel ETW Per-Process Counters**: `bandwidthx-service.exe` captures real-time `Microsoft-Windows-Kernel-Network` ETW events for TCP and UDP across IPv4 and IPv6, aggregated per PID with `GetPerTcpConnectionEStats` / `GetPerTcp6ConnectionEStats` fallback when ETW is unavailable.
+- **Centralized 1-Second Event Pipeline**: A single `CentralizedTelemetryManager` samples adapter counters once per second (slowing to 5 seconds when hidden/minimized), computes rates using monotonic elapsed time deltas, smooths headline numbers via EMA (`alpha = 0.3`) with ±15% unit auto-scaling hysteresis, and pushes batched `telemetry://snapshot` events to the UI.
+- **Smart Adapter Selection**: Automatically filters out loopback, disconnected, and virtual adapters (Hyper-V, WSL, VPN TAP) by default, with a persistent adapter picker in Settings.
+- **On-Demand Speed Test**: Multi-connection HTTP throughput and latency/jitter diagnostics initiated strictly by user action.
 
----
+### 2. Deep Windows Application Identity
+- **Human-Readable Metadata**: Resolves full image paths via `QueryFullProcessImageNameW` and reads Win32 Version Resources (`FileDescription`, `ProductName`, `CompanyName`), cached PNG icons (`SHGetFileInfoW`), and Authenticode trust badges (`Microsoft`, `Signed`, `Unsigned`).
+- **Service & Package Resolution**: Resolves `svchost.exe` instances to hosted Windows Service display names via the Service Control Manager (`EnumServicesStatusExW`) and resolves packaged UWP/Microsoft Store apps via `GetPackageFullName` + `AppxManifest.xml`.
+- **Grouped Application View**: Combines multi-process applications (e.g., browser worker processes) into expandable rows with live search, sorting, *"Network active only"* filter, and scroll virtualization.
 
-## The Three Core Experiences
+### 3. Application Firewall & Exclusive Mode
+- **WFP ALE App Blocking**: Block or allow individual applications cleanly through Windows Filtering Platform filters.
+- **Exclusive Bandwidth Mode**: Select a priority app (game, stream, upload, or call) and optionally add custom allow-list executables. Other non-essential applications are blocked at the WFP ALE layer and existing background IPv4 TCP connections are torn down (`SetTcpEntry`) with an explicit confirmation summary and report.
+- **Fail-Safe Dynamic Session**: All filters are attached to `FWPM_SESSION_FLAG_DYNAMIC` handles and guarded by startup/shutdown `emergency_restore()`, one-click **Emergency Restore**, and mandatory system exemptions (DNS, DHCPv4/v6, loopback, `svchost.exe`, `lsass.exe`, `services.exe`).
 
-### 1. Network: Fast.com-Inspired Speed Test & Real-Time Monitor
-- **Fast.com Speed Test Engine**: Real streaming chunk download and buffer upload measurement, accompanied by 10 repeated ping requests to calculate mean latency and jitter (Mean Absolute Deviation of consecutive differences). Dominant typography displays download throughput in real time, with instant progress, cancel, and rerun controls.
-- **Independent Live Network Monitor**: Always-on telemetry queried directly from Windows IP Helper counters via a centralized telemetry hub, with a live 60-second rolling throughput chart.
-
-### 2. Applications: Real Process Telemetry & Granular Control
-- **Genuine Process Telemetry**: Direct integration with Windows IP Helper APIs (`GetIfTable2`, `GetExtendedTcpTable`, `GetExtendedUdpTable`) and dual-stack TCP Extended Statistics (`GetPerTcpConnectionEStats` / `GetPerTcp6ConnectionEStats`). Eliminates artificial socket-count proportional distribution and provides actual byte counters.
-- **Independent Access Control**: Clear, separate controls to **Block** or **Allow** applications at the ALE layer.
-- **Safe Process Termination**: Protected termination controls with kernel process creation timestamp validation (`GetProcessTimes`), preventing race conditions and PID recycling attacks. System-critical applications (`System`, `Idle`) are strictly protected.
-
-### 3. Windows Services: Native Classification & Safe Management
-- **Win32 SCM Enumeration**: Authoritative service discovery via `EnumServicesStatusExW` and binary path discovery via `QueryServiceConfigW`.
-- **Safety Classifications**: Services are rigorously classified into **Protected** (locked down core infrastructure such as `RpcSs`, `DcomLaunch`, `BFE`, `mpssvc`, `WinDefend`, `LanmanServer`), **System**, **User**, and **Unknown**.
-- **Guarded Lifecycle Controls**: Start, Stop, and Restart controls through native SCM handles (`OpenSCManagerW`, `OpenServiceW`, `ControlService`), with critical system services permanently guarded against accidental stoppage.
-
----
-
-## Exclusive Bandwidth Mode
-
-Dedicate your entire network interface to a single prioritized application. All other background applications are restricted from inbound and outbound traffic at the Windows Filtering Platform ALE kernel layer.
-
-- **Atomic Transactional WFP Policy**: Configured using `FwpmTransactionBegin0` with explicit sublayer weights.
-- **System Safeguards**: Port 53 (DNS), Ports 67/68 and 546/547 (DHCPv4/DHCPv6), Loopback (`127.0.0.1` and `::1`), and core Windows services (`svchost.exe`, `lsass.exe`, `services.exe`) are explicitly whitelisted.
-- **Active Established Connection Teardown**: Unpermitted established TCP connections are reset via `SetTcpEntry(MIB_TCP_STATE_DELETE_TCB)`. The target application's active connections are strictly preserved.
-- **Dynamic Session Safety Guarantee**: Built on `FWPM_SESSION_FLAG_DYNAMIC`. If the application closes, crashes, or the PC restarts, Windows automatically purges all BandwidthX filters immediately.
-- **Emergency One-Click Rollback**: Available from every screen to immediately flush all filters and restore unrestricted default networking.
+### 4. Windows 11 Fluent Design & Least-Privilege Split
+- **Native Windows Look & Feel**: Follows Windows Light/Dark mode automatically, uses Fluent Blue (`#0078D4` / `#60CDFF`), and renders native Windows 11 Mica backdrop with solid-surface fallback on Windows 10.
+- **Option B Privilege Split (`asInvoker` UI)**: Launch BandwidthX normally without a UAC prompt to monitor traffic, inspect processes, and view ETW metrics over the read-only pipe (`\\.\pipe\BandwidthX_Telemetry_RO`). Mutating controls (blocking apps, Exclusive Mode, terminating processes, managing Windows services) remain isolated behind the elevated admin pipe (`\\.\pipe\BandwidthX_IPC`) and one-click **Elevate Session** UAC relaunch.
 
 ---
 
 ## Known Limitations
 
-- **Binary ALE Authorization**: Windows Filtering Platform ALE operates at connection authorization time (permit/block). Saved rate-limit profiles are policy targets and are not packet-level transmission pacing (which requires a kernel NDIS driver or Windows QoS). They are transparently labelled as unenforced in the UI.
-- **IPv6 Established Connection Teardown**: The Windows user-mode IP Helper API does not expose `SetTcp6Entry`. While unmanaged existing IPv6 connections cannot be forcibly torn down from user mode, all subsequent connection attempts and handshakes are blocked at the WFP ALE layer.
-- **Code Signing**: The installer binary is self-built and not signed with an EV Code Signing certificate. Windows SmartScreen may display an unknown publisher warning.
+- **IPv6 Exclusive Mode Teardown**: Windows `iphlpapi` (`SetTcpEntry`) only supports terminating active IPv4 TCP sockets. Existing long-lived IPv6 TCP connections from background apps cannot be reset via `SetTcpEntry`, though new IPv6 outbound connections are still blocked by ALE WFP filters. Exclusive Mode surfaces this count transparently in the teardown report.
+- **Unsigned Open-Source Releases**: Release installers are currently unsigned; Windows Defender SmartScreen may warn on first execution. Verify published SHA-256 checksums (`SHA256SUMS.txt`). See [SECURITY.md](SECURITY.md) for details.
 
 ---
 
-## Architecture & Technology Stack
-
-```
-BandwidthX/
-├── src/                          # React 18 + TypeScript Frontend
-│   ├── components/
-│   │   ├── layout/               # Header, Sidebar, Persistent StatusBar
-│   │   ├── dashboard/            # NetworkPage: Fast.com speed test & live throughput
-│   │   ├── applications/         # ApplicationsPage: Real telemetry, block/allow & terminate
-│   │   ├── services/             # WindowsServicesPage: Win32 SCM discovery & safe control
-│   │   ├── exclusive/            # ExclusiveModePage: Target selection, safeguards & toggle
-│   │   └── settings/             # SettingsPage: Diagnostics, endpoints & emergency restore
-│   ├── services/api.ts           # Typed Tauri IPC bridge with browser fallback
-│   └── types/index.ts            # TypeScript interfaces & safety classifications
-│
-├── src-tauri/                    # Tauri 2 Desktop Runtime (Rust)
-│   ├── src/
-│   │   ├── network/
-│   │   │   ├── telemetry.rs      # CentralizedTelemetryManager (cached single-pass sampling)
-│   │   │   ├── speedtest.rs      # SpeedTestEngine (latency, jitter, chunked download/upload)
-│   │   │   └── iphelper.rs       # Dual-Stack TCP EStats & IP Helper counters
-│   │   ├── service/
-│   │   │   ├── manager.rs        # WindowsServiceManager (EnumServicesStatusExW & safety rules)
-│   │   │   └── client.rs         # Named Pipe IPC client to privileged Windows service
-│   │   ├── process/manager.rs    # Safe process termination & creation time validation
-│   │   ├── storage/db.rs         # SQLite persistence for rules & analytics
-│   │   └── commands/mod.rs       # Tauri IPC command definitions
-│   └── Cargo.toml
-│
-├── windows-service/              # Standalone Privileged Windows Service
-│   ├── src/main.rs               # SCM Dispatcher, ServiceMain, dynamic DACL inspection & RAII impersonation
-│   └── Cargo.toml
-│
-└── crates/common/                # Shared Core Engine, IPC Framing & WFP Driver Logic
-    ├── src/
-    │   ├── ipc.rs                # 4-byte big-endian length-prefixed binary framing
-    │   ├── wfp.rs                # HardenedWfpEngine (transactions, explicit weights, teardown)
-    │   └── lib.rs                # Protocol types, GUIDs, and IPC message schemas
-    └── Cargo.toml
-```
-
----
-
-## Getting Started (Developers)
+## Development & Building from Source
 
 ### Prerequisites
-- Windows 10 or Windows 11 (x64)
-- Node.js v18+ and npm
-- Rust toolchain (`stable-x86_64-pc-windows-msvc`)
-- Visual Studio C++ Build Tools (MSVC with Windows SDK 10/11)
+- Windows 10 / Windows 11 (x64)
+- [Rust](https://rustup.rs/) (stable MSVC toolchain with `rustfmt` and `clippy`)
+- [Node.js](https://nodejs.org/) v20+ & npm
 
-### 1. Install Frontend Dependencies
+### Build & Verification Commands
 ```powershell
-npm install
-```
+# 1. Install frontend dependencies
+npm ci
 
-### 2. Run Test Suite
-```powershell
-$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-cargo test --workspace --exclude bandwidthx-service
-```
-
-### 3. Run Development App
-```powershell
-npm run tauri dev
-```
-
-### 4. Build Production Packages
-```powershell
-# Build frontend and Rust binaries
+# 2. Lint, typecheck, bundle & test frontend
+npm run lint
 npm run build
-cargo build --release --workspace
+npm test
 
-# Stage service binary and build official NSIS installer
+# 3. Check Rust formatting, Clippy & tests
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --exclude bandwidthx-service
+cargo test -p bandwidthx-service --bin bandwidthx-service
+
+# 4. Build privileged service & NSIS installer
+cargo build --release -p bandwidthx-service
 New-Item -ItemType Directory -Force src-tauri/resources | Out-Null
 Copy-Item target/release/bandwidthx-service.exe src-tauri/resources/bandwidthx-service.exe -Force
 npx tauri build --bundles nsis
 ```
 
----
-
-## Safety & Security Guarantees
-
-- **100% Local**: No external analytics, tracking, or cloud dependencies. Telemetry is collected directly on your machine.
-- **Fail-Safe Dynamic Sessions**: All WFP rules are bound to `FWPM_SESSION_FLAG_DYNAMIC`. The Windows kernel automatically flushes them if the process terminates or PC restarts.
-- **Authenticated Privileged IPC**: Standalone service communicates over `\\.\pipe\BandwidthX_IPC` protected by an explicit SDDL DACL (`D:(A;;GA;;;BA)(A;;GA;;;SY)`), verified kernel security descriptor, and RAII-guarded client impersonation with token elevation checks.
-- **Protected Service Shields**: Critical Windows networking services (`RpcSs`, `BFE`, `mpssvc`, `Dnscache`, `Dhcp`) cannot be terminated or stopped from the interface.
+> **Note**: Windows SCM & live WFP integration tests (`cargo test -p bandwidthx-service --test real_windows_scm_integration`) modify the host Service Control Manager and must be run in an elevated shell on Windows.
 
 ---
 
-## License
+## GitHub Repository Metadata
+
+- **Suggested Description**: `Lightweight Windows network traffic monitor, WFP application firewall, and Exclusive Mode utility powered by kernel ETW, Tauri 2, and Rust.`
+- **Suggested Topics**: `windows`, `rust`, `tauri`, `wfp`, `etw`, `network-monitor`, `firewall`, `bandwidth`, `fluent-design`, `typescript`
+
+---
 
 MIT License. See [LICENSE](LICENSE) for details.
