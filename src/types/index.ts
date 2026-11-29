@@ -31,11 +31,20 @@ export interface NetworkRule {
   updated_at: string;
 }
 
+export type SignatureStatus = 'microsoft' | 'signed' | 'unsigned' | 'unknown';
+
 export interface ProcessNetworkInfo {
   pid: number;
   creation_time?: number;
   name: string;
   exe_path: string;
+  display_name?: string;
+  publisher?: string | null;
+  signature_status?: SignatureStatus;
+  icon_data_url?: string | null;
+  hosted_services?: string[];
+  package_name?: string | null;
+  is_protected?: boolean;
   download_bytes_sec: number;
   upload_bytes_sec: number;
   total_download_bytes: number;
@@ -47,6 +56,30 @@ export interface ProcessNetworkInfo {
   active_tcp_connections: number;
   active_udp_endpoints: number;
   icon?: string;
+}
+
+export interface ApplicationGroup {
+  groupKey: string;
+  displayName: string;
+  rawName: string;
+  exePath: string;
+  publisher: string | null;
+  signatureStatus: SignatureStatus;
+  iconDataUrl: string | null;
+  hostedServices: string[];
+  packageName: string | null;
+  isProtected: boolean;
+  isBlocked: boolean;
+  isExclusiveTarget: boolean;
+  downloadBytesSec: number;
+  uploadBytesSec: number;
+  totalDownloadBytes: number;
+  totalUploadBytes: number;
+  connectionCount: number;
+  activeTcpConnections: number;
+  activeUdpEndpoints: number;
+  processes: ProcessNetworkInfo[];
+  primaryProcess: ProcessNetworkInfo;
 }
 
 export interface GlobalNetworkStats {
