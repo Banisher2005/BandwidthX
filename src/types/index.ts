@@ -96,6 +96,13 @@ export interface GlobalNetworkStats {
   is_connected: boolean;
 }
 
+export interface TeardownReport {
+  ipv4_terminated: number;
+  ipv4_failed: number;
+  ipv6_unmanaged: number;
+  ipv6_notice: string;
+}
+
 export interface ExclusiveModeState {
   is_active: boolean;
   target_pid: number | null;
@@ -107,6 +114,7 @@ export interface ExclusiveModeState {
   allowed_apps_count: number;
   activated_at: string | null;
   last_error: string | null;
+  teardown_report?: TeardownReport | null;
 }
 
 export interface NetworkAdapterInfo {
@@ -167,6 +175,7 @@ export interface AppSettings {
   notifications_enabled: boolean;
   theme: string;
   fail_safe_timeout_seconds: number;
+  exclusive_exemptions?: string[];
 }
 
 export interface SpeedTestProgress {

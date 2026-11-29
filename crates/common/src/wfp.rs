@@ -53,6 +53,12 @@ pub struct HardenedWfpEngine {
 unsafe impl Send for HardenedWfpEngine {}
 unsafe impl Sync for HardenedWfpEngine {}
 
+impl Default for HardenedWfpEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HardenedWfpEngine {
     pub fn new() -> Self {
         Self {
@@ -136,10 +142,16 @@ impl HardenedWfpEngine {
         target_creation_time: u64,
         exe_path: &str,
         app_name: &str,
-        _exemptions: &[String],
+        exemptions: &[String],
     ) -> Result<ExclusiveModeState, String> {
         self.emergency_restore();
         let engine = self.ensure_engine_open()?;
+
+        let custom_exemptions: Vec<String> = exemptions
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(exe_path))
+            .collect();
 
         let layers = [
             FWPM_LAYER_ALE_AUTH_CONNECT_V4,
@@ -287,6 +299,44 @@ impl HardenedWfpEngine {
                 }
             }
 
+            // 4b. User-configured Allow-List Exemptions (Weight 12)
+            for exempt_path in &custom_exemptions {
+                let ex_wide: Vec<u16> = exempt_path.encode_utf16().chain(std::iter::once(0)).collect();
+                let mut ex_blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
+                if FwpmGetAppIdFromFileName0(ex_wide.as_ptr(), &mut ex_blob) == 0 && !ex_blob.is_null() {
+                    for &layer in &layers {
+                        let mut filter: FWPM_FILTER0 = std::mem::zeroed();
+                        filter.layerKey = layer;
+                        filter.subLayerKey = sublayer_guid;
+                        filter.weight.r#type = 7;
+                        filter.weight.Anonymous.uint64 = &mut 12;
+                        filter.action.r#type = FWP_ACTION_PERMIT;
+
+                        let mut name_wide: Vec<u16> = format!("BandwidthX Allow-List Permit: {}", exempt_path)
+                            .encode_utf16()
+                            .chain(std::iter::once(0))
+                            .collect();
+                        filter.displayData.name = name_wide.as_mut_ptr();
+
+                        let mut cond: FWPM_FILTER_CONDITION0 = std::mem::zeroed();
+                        cond.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+                        cond.matchType = FWP_MATCH_EQUAL;
+                        cond.conditionValue.r#type = 17;
+                        cond.conditionValue.Anonymous.byteBlob = ex_blob;
+
+                        filter.filterCondition = &mut cond;
+                        filter.numFilterConditions = 1;
+
+                        let mut filter_id: u64 = 0;
+                        let res = FwpmFilterAdd0(engine, &filter, std::ptr::null_mut(), &mut filter_id);
+                        if res == 0 {
+                            added_ids.push(filter_id);
+                        }
+                    }
+                    FwpmFreeMemory0(&mut ex_blob as *mut _ as *mut *mut c_void);
+                }
+            }
+
             // 5. Target Application Permit (Weight 15)
             let path_wide: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
             let mut app_id_blob: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
@@ -357,32 +407,44 @@ impl HardenedWfpEngine {
         }
 
         // 7. Terminate existing established TCP connections for unpermitted apps (AUDIT-03)
-        // Exempt the target process, system kernel (0, 4), and running system services
-        let system_exempt_pids = self.get_system_exempt_pids();
+        // Exempt the target process, system kernel (0, 4), running system services, and custom allow-list names
+        let mut system_exempt_pids = self.get_system_exempt_pids();
+        let custom_exempt_names: Vec<String> = custom_exemptions
+            .iter()
+            .filter_map(|p| std::path::Path::new(p).file_name().and_then(|n| n.to_str()))
+            .map(|n| n.to_ascii_lowercase())
+            .collect();
+        if !custom_exempt_names.is_empty() {
+            system_exempt_pids.extend(self.get_pids_for_exe_names(&custom_exempt_names));
+        }
         let teardown_report = self.terminate_unpermitted_tcp_connections(target_pid, &system_exempt_pids);
 
         self.is_exclusive_active.store(true, Ordering::SeqCst);
         self.active_filter_count.store(added_ids.len() as u32, Ordering::SeqCst);
         *self.added_filter_ids.lock() = added_ids;
 
+        let mut allowed_exemptions = vec![
+            "svchost.exe (Core System Services)".to_string(),
+            "System (Kernel PID 4)".to_string(),
+            "lsass.exe (Local Security Authority)".to_string(),
+            "services.exe (Service Controller)".to_string(),
+            "DNS (UDP/TCP Port 53)".to_string(),
+            "DHCPv4 (UDP Ports 67, 68)".to_string(),
+            "DHCPv6 (UDP Ports 546, 547)".to_string(),
+            "Loopback (127.0.0.1, ::1)".to_string(),
+        ];
+        allowed_exemptions.extend(custom_exemptions);
+
+        let allowed_count = allowed_exemptions.len();
         let state = ExclusiveModeState {
             is_active: true,
             target_pid: Some(target_pid),
             target_creation_time: if target_creation_time > 0 { Some(target_creation_time) } else { None },
             target_app_name: Some(app_name.to_string()),
             target_exe_path: Some(exe_path.to_string()),
-            allowed_exemptions: vec![
-                "svchost.exe (Core System Services)".to_string(),
-                "System (Kernel PID 4)".to_string(),
-                "lsass.exe (Local Security Authority)".to_string(),
-                "services.exe (Service Controller)".to_string(),
-                "DNS (UDP/TCP Port 53)".to_string(),
-                "DHCPv4 (UDP Ports 67, 68)".to_string(),
-                "DHCPv6 (UDP Ports 546, 547)".to_string(),
-                "Loopback (127.0.0.1, ::1)".to_string(),
-            ],
+            allowed_exemptions,
             restricted_apps_count: 50,
-            allowed_apps_count: 8,
+            allowed_apps_count: allowed_count,
             activated_at: Some(chrono::Local::now().to_rfc3339()),
             last_error: None,
             teardown_report: Some(teardown_report),
@@ -390,6 +452,31 @@ impl HardenedWfpEngine {
 
         *self.exclusive_state.lock() = state.clone();
         Ok(state)
+    }
+
+    pub fn get_pids_for_exe_names(&self, lower_names: &[String]) -> Vec<u32> {
+        let mut pids = Vec::new();
+        unsafe {
+            let snapshot: HANDLE = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snapshot as isize) != -1 {
+                let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+                entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+                if Process32FirstW(snapshot, &mut entry) != 0 {
+                    loop {
+                        let name_len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                        let name = String::from_utf16_lossy(&entry.szExeFile[..name_len]).to_ascii_lowercase();
+                        if lower_names.iter().any(|target| target == &name) {
+                            pids.push(entry.th32ProcessID);
+                        }
+                        if Process32NextW(snapshot, &mut entry) == 0 {
+                            break;
+                        }
+                    }
+                }
+                CloseHandle(snapshot);
+            }
+        }
+        pids
     }
 
     /// Queries running PIDs of essential system processes to protect them from connection teardown

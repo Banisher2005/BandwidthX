@@ -8,41 +8,43 @@ export default {
     extend: {
       colors: {
         background: {
-          DEFAULT: '#090D12',
-          secondary: '#101820',
+          DEFAULT: 'var(--bg-canvas)',
+          secondary: 'var(--bg-shell)',
         },
         surface: {
-          DEFAULT: '#101820',
-          secondary: '#16222E',
-          tertiary: '#1D2D3D',
+          DEFAULT: 'var(--surface-card)',
+          secondary: 'var(--surface-subtle)',
+          tertiary: 'var(--surface-hover)',
         },
-        glass: {
-          panel: 'rgba(255, 255, 255, 0.045)',
-          panelHover: 'rgba(255, 255, 255, 0.075)',
-          border: 'rgba(255, 255, 255, 0.09)',
-          borderHover: 'rgba(255, 255, 255, 0.16)',
+        border: {
+          DEFAULT: 'var(--border-subtle)',
+          strong: 'var(--border-strong)',
         },
         accent: {
-          primary: '#91DB79',
-          secondary: '#57C7B5',
+          DEFAULT: 'var(--accent)',
+          hover: 'var(--accent-hover)',
+          subtle: 'var(--accent-subtle)',
+          fg: 'var(--accent-fg)',
+          primary: 'var(--accent)',
+          secondary: 'var(--chart-secondary)',
         },
         content: {
-          primary: '#EAF0F4',
-          secondary: '#8997A4',
-          muted: '#5F6F7E',
+          primary: 'var(--text-primary)',
+          secondary: 'var(--text-secondary)',
+          muted: 'var(--text-muted)',
         },
         status: {
-          warning: '#F3BB66',
-          danger: '#EF6B70',
-          success: '#91DB79',
-          info: '#57C7B5',
-        }
+          success: 'var(--status-success)',
+          warning: 'var(--status-warning)',
+          danger: 'var(--status-danger)',
+          info: 'var(--accent)',
+        },
       },
       fontFamily: {
-        sans: ['Segoe UI Variable', 'Segoe UI', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['Cascadia Code', 'Consolas', 'Courier New', 'monospace'],
+        sans: ['"Segoe UI Variable"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"Cascadia Mono"', '"Cascadia Code"', 'Consolas', 'monospace'],
       },
     },
   },
   plugins: [],
-}
+};

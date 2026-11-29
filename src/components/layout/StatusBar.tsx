@@ -14,32 +14,23 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   isMonitoring,
 }) => {
   return (
-    <footer className="h-9 bg-background-secondary border-t border-glass-border px-4 flex items-center justify-between text-xs font-mono text-content-secondary select-none z-20">
-      {/* Left side: Network Connection & Adapter */}
-      <div className="flex items-center space-x-6">
-        {/* Connection status */}
-        <div className="flex items-center space-x-2">
+    <footer className="h-8 bg-background-secondary border-t border-border px-4 flex items-center justify-between text-[11px] font-mono text-content-secondary select-none z-20 shrink-0">
+      <div className="flex items-center space-x-5">
+        <div className="flex items-center space-x-1.5">
           {stats.is_connected ? (
             <>
-              <span className="inline-flex rounded-full h-2 w-2 bg-accent-primary"></span>
-              <span className="text-content-primary flex items-center gap-1.5">
-                <Wifi className="w-3.5 h-3.5 text-accent-primary" />
-                Online
-              </span>
+              <Wifi className="w-3.5 h-3.5 text-status-success" strokeWidth={1.75} />
+              <span className="text-content-primary">Online</span>
             </>
           ) : (
             <>
-              <span className="w-2 h-2 rounded-full bg-status-danger"></span>
-              <span className="text-status-danger flex items-center gap-1.5">
-                <WifiOff className="w-3.5 h-3.5" />
-                Disconnected
-              </span>
+              <WifiOff className="w-3.5 h-3.5 text-status-danger" strokeWidth={1.75} />
+              <span className="text-status-danger">Disconnected</span>
             </>
           )}
         </div>
 
-        {/* Current Active Adapter */}
-        <div className="flex items-center space-x-1.5 text-content-secondary truncate max-w-[280px]">
+        <div className="flex items-center space-x-1.5 truncate max-w-[280px]">
           <span className="text-content-muted">Adapter:</span>
           <span className="text-content-primary truncate" title={stats.adapter_name}>
             {stats.adapter_name || 'Detecting interface...'}
@@ -47,36 +38,40 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         </div>
       </div>
 
-      {/* Right side: Monitoring, Service & Privilege status */}
-      <div className="flex items-center space-x-6">
-        {/* Monitoring status */}
+      <div className="flex items-center space-x-5">
         <div className="flex items-center space-x-1.5">
-          <Activity className={`w-3.5 h-3.5 ${isMonitoring ? 'text-accent-primary' : 'text-status-warning'}`} />
+          <Activity
+            className={`w-3.5 h-3.5 ${isMonitoring ? 'text-accent' : 'text-status-warning'}`}
+            strokeWidth={1.75}
+          />
           <span>Telemetry:</span>
-          <span className={isMonitoring ? 'text-accent-primary' : 'text-status-warning'}>
-            {isMonitoring ? 'Live' : 'Paused'}
+          <span className={isMonitoring ? 'text-content-primary' : 'text-status-warning'}>
+            {isMonitoring ? 'Active' : 'Throttled'}
           </span>
         </div>
 
-        {/* Enforcement service status */}
         <div className="flex items-center space-x-1.5">
-          <Cpu className="w-3.5 h-3.5 text-accent-secondary" />
-          <span>WFP Engine:</span>
-          <span className={serviceStatus.is_running ? 'text-accent-secondary' : 'text-status-danger'}>
-            {serviceStatus.is_running ? 'Active' : 'Offline'}
+          <Cpu
+            className={`w-3.5 h-3.5 ${
+              serviceStatus.is_running ? 'text-status-success' : 'text-status-danger'
+            }`}
+            strokeWidth={1.75}
+          />
+          <span>WFP Service:</span>
+          <span className={serviceStatus.is_running ? 'text-status-success' : 'text-status-danger'}>
+            {serviceStatus.is_running ? 'Running' : 'Offline'}
           </span>
         </div>
 
-        {/* Administrator privileges */}
         <div className="flex items-center space-x-1.5">
           {serviceStatus.is_elevated ? (
             <>
-              <ShieldCheck className="w-3.5 h-3.5 text-accent-primary" />
-              <span className="text-accent-primary">Elevated (Admin)</span>
+              <ShieldCheck className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+              <span className="text-content-primary">Administrator</span>
             </>
           ) : (
             <>
-              <ShieldAlert className="w-3.5 h-3.5 text-status-warning" />
+              <ShieldAlert className="w-3.5 h-3.5 text-status-warning" strokeWidth={1.75} />
               <span className="text-status-warning">Standard User</span>
             </>
           )}

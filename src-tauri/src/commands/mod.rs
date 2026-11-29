@@ -20,6 +20,7 @@ pub struct AppState {
     pub db: Database,
     pub window_visible: AtomicBool,
     pub frontend_subscribed: AtomicBool,
+    pub mica_active: AtomicBool,
     pub monitoring_interval_ms: AtomicU64,
     pub cached_rules: RwLock<Vec<NetworkRule>>,
 }
@@ -73,6 +74,11 @@ impl AppState {
             map.get(k).cloned().unwrap_or_else(|| default.to_string())
         };
 
+        let exemptions: Vec<String> = map
+            .get("exclusive_exemptions")
+            .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+            .unwrap_or_default();
+
         serde_json::json!({
             "start_with_windows": parse_bool("start_with_windows", false),
             "start_minimized": parse_bool("start_minimized", false),
@@ -83,6 +89,7 @@ impl AppState {
             "notifications_enabled": parse_bool("notifications_enabled", true),
             "theme": get_str("theme", "system"),
             "fail_safe_timeout_seconds": parse_u64("fail_safe_timeout_seconds", 30),
+            "exclusive_exemptions": exemptions,
         })
     }
 }
@@ -191,13 +198,34 @@ pub fn enable_exclusive_mode(
     target_creation_time: Option<u64>,
     exe_path: String,
     app_name: String,
+    exemptions: Option<Vec<String>>,
 ) -> Result<ExclusiveModeState, String> {
     state.service.enable_exclusive_mode(
         target_pid,
         target_creation_time.unwrap_or(0),
         &exe_path,
         &app_name,
+        exemptions.unwrap_or_default(),
     )
+}
+
+#[tauri::command]
+pub fn get_mica_active(state: State<'_, AppState>) -> bool {
+    state.mica_active.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+pub fn set_app_theme(app: tauri::AppHandle, theme: String) -> bool {
+    use tauri::{Manager, Theme};
+    if let Some(window) = app.get_webview_window("main") {
+        let t = match theme.as_str() {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        };
+        let _ = window.set_theme(t);
+    }
+    true
 }
 
 #[tauri::command]
@@ -275,6 +303,7 @@ pub fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) ->
             serde_json::Value::String(s) => s.clone(),
             serde_json::Value::Bool(b) => b.to_string(),
             serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::Array(_) => v.to_string(),
             _ => continue,
         };
         let _ = state.db.set_setting(k, &val_str);

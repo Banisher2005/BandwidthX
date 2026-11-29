@@ -8,7 +8,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use parking_lot::RwLock;
-use tauri::{Emitter, Manager};
+use tauri::{
+    window::{Effect, EffectsBuilder},
+    Emitter, Manager, Theme,
+};
 
 use commands::AppState;
 use network::{CentralizedTelemetryManager, NetworkTelemetryEngine, SpeedTestEngine};
@@ -45,6 +48,11 @@ pub fn run() {
     let speedtest = Arc::new(SpeedTestEngine::new());
     let windows_services = Arc::new(WindowsServiceManager::new());
 
+    let initial_theme = initial_settings
+        .get("theme")
+        .cloned()
+        .unwrap_or_else(|| "system".to_string());
+
     let state = AppState {
         centralized_telemetry,
         process_mgr,
@@ -54,6 +62,7 @@ pub fn run() {
         db,
         window_visible: AtomicBool::new(true),
         frontend_subscribed: AtomicBool::new(false),
+        mica_active: AtomicBool::new(false),
         monitoring_interval_ms: AtomicU64::new(initial_interval),
         cached_rules: RwLock::new(initial_rules),
     };
@@ -64,6 +73,8 @@ pub fn run() {
             commands::get_telemetry_snapshot,
             commands::set_telemetry_subscription,
             commands::list_network_adapters,
+            commands::get_mica_active,
+            commands::set_app_theme,
             commands::get_global_network_stats,
             commands::get_process_network_list,
             commands::terminate_process,
@@ -87,13 +98,31 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
                         .level(log::LevelFilter::Info)
                         .build(),
                 )?;
+            }
+
+            if let Some(window) = app.get_webview_window("main") {
+                let theme_opt = match initial_theme.as_str() {
+                    "light" => Some(Theme::Light),
+                    "dark" => Some(Theme::Dark),
+                    _ => None,
+                };
+                let _ = window.set_theme(theme_opt);
+
+                // Enable native Windows 11 Mica backdrop; falls back to solid CSS surface on Windows 10
+                if window
+                    .set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
+                    .is_ok()
+                {
+                    let state = app.state::<AppState>();
+                    state.mica_active.store(true, Ordering::SeqCst);
+                }
             }
 
             let app_handle = app.handle().clone();

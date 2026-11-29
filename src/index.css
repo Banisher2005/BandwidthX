@@ -2,12 +2,82 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #F3F3F3;
+  --bg-shell: #F3F3F3;
+  --surface-card: #FFFFFF;
+  --surface-subtle: #F9F9F9;
+  --surface-hover: #EFEFEF;
+  --border-subtle: #E2E2E2;
+  --border-strong: #C9C9C9;
+  --text-primary: #1B1B1B;
+  --text-secondary: #525252;
+  --text-muted: #6B6B6B;
+  --accent: #0078D4;
+  --accent-hover: #006CBE;
+  --accent-subtle: rgba(0, 120, 212, 0.10);
+  --accent-fg: #FFFFFF;
+  --chart-secondary: #68768A;
+  --status-success: #0F7B0F;
+  --status-warning: #9D5D00;
+  --status-danger: #C42B1C;
+  --scrollbar-thumb: rgba(0, 0, 0, 0.18);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.30);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #202020;
+  --bg-shell: #202020;
+  --surface-card: #2B2B2B;
+  --surface-subtle: #272727;
+  --surface-hover: #333333;
+  --border-subtle: #383838;
+  --border-strong: #4A4A4A;
+  --text-primary: #FFFFFF;
+  --text-secondary: #CCCCCC;
+  --text-muted: #9E9E9E;
+  --accent: #60CDFF;
+  --accent-hover: #4CC2FF;
+  --accent-subtle: rgba(96, 205, 255, 0.14);
+  --accent-fg: #0D1117;
+  --chart-secondary: #8A99A8;
+  --status-success: #6CCB5F;
+  --status-warning: #FCE100;
+  --status-danger: #FF99A4;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+}
+
+/* Native Windows 11 Mica tint when window.set_effects(Effect::Mica) succeeds */
+[data-mica="true"][data-theme="light"] {
+  --bg-canvas: rgba(243, 243, 243, 0.78);
+  --bg-shell: rgba(243, 243, 243, 0.65);
+}
+
+[data-mica="true"][data-theme="dark"] {
+  --bg-canvas: rgba(32, 32, 32, 0.78);
+  --bg-shell: rgba(32, 32, 32, 0.65);
+}
+
 @layer base {
+  html,
   body {
-    @apply bg-background text-content-primary antialiased selection:bg-accent-primary selection:text-background;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    background-color: #090D12;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
     min-height: 100vh;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
@@ -15,24 +85,28 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
-  .glass-card {
-    background: #101820;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+
+  .fluent-card {
+    background-color: var(--surface-card);
+    border: 1px solid var(--border-subtle);
   }
-  .glass-card-hover {
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-  }
-  .glass-card-hover:hover {
-    background: #16222E;
-    border-color: rgba(255, 255, 255, 0.15);
-  }
-  .glass-panel-elevated {
-    background: #131D27;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+
+  .fluent-subtle {
+    background-color: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
   }
 }
 
-/* Custom Windows 11 style dark scrollbars */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -43,10 +117,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--scrollbar-thumb-hover);
 }

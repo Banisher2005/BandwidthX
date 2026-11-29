@@ -103,6 +103,7 @@ impl ServiceClient {
         target_creation_time: u64,
         exe_path: &str,
         app_name: &str,
+        exemptions: Vec<String>,
     ) -> Result<ExclusiveModeState, String> {
         let rt = tokio::runtime::Handle::try_current()
             .map_err(|e| format!("Tokio runtime error: {}", e))?;
@@ -112,7 +113,7 @@ impl ServiceClient {
             target_creation_time,
             target_exe_path: exe_path.to_string(),
             target_app_name: app_name.to_string(),
-            exemptions: vec![],
+            exemptions,
         };
 
         let response = tokio::task::block_in_place(|| {

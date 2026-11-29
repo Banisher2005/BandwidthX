@@ -48,6 +48,8 @@ export const api = {
   setTelemetrySubscription: (subscribed: boolean, visible: boolean) =>
     invokeBackend<boolean>('set_telemetry_subscription', { subscribed, visible }),
   listNetworkAdapters: () => invokeBackend<NetworkAdapterInfo[]>('list_network_adapters'),
+  getMicaActive: () => invokeBackend<boolean>('get_mica_active'),
+  setAppTheme: (theme: string) => invokeBackend<boolean>('set_app_theme', { theme }),
   subscribeTelemetry: async (
     onSnapshot: (payload: TelemetrySnapshotPayload) => void
   ): Promise<() => void> => {
@@ -73,8 +75,20 @@ export const api = {
   stopWindowsService: (service_name: string) => invokeBackend<boolean>('stop_windows_service', { service_name }),
   restartWindowsService: (service_name: string) => invokeBackend<boolean>('restart_windows_service', { service_name }),
   getExclusiveModeState: () => invokeBackend<ExclusiveModeState>('get_exclusive_mode_state'),
-  enableExclusiveMode: (target_pid: number, exe_path: string, app_name: string, target_creation_time?: number) =>
-    invokeBackend<ExclusiveModeState>('enable_exclusive_mode', { target_pid, exe_path, app_name, target_creation_time: target_creation_time || 0 }),
+  enableExclusiveMode: (
+    target_pid: number,
+    exe_path: string,
+    app_name: string,
+    target_creation_time?: number,
+    exemptions?: string[]
+  ) =>
+    invokeBackend<ExclusiveModeState>('enable_exclusive_mode', {
+      target_pid,
+      exe_path,
+      app_name,
+      target_creation_time: target_creation_time || 0,
+      exemptions: exemptions || [],
+    }),
   disableExclusiveMode: () => invokeBackend<ExclusiveModeState>('disable_exclusive_mode'),
   getRules: () => invokeBackend<NetworkRule[]>('get_rules'),
   saveRule: (rule: NetworkRule) => invokeBackend<NetworkRule>('save_rule', { rule }),
@@ -102,8 +116,11 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       telemetry_source: 'estats',
     } as unknown as T;
   }
-  if (cmd === 'set_telemetry_subscription' || cmd === 'save_settings') {
+  if (cmd === 'set_telemetry_subscription' || cmd === 'save_settings' || cmd === 'set_app_theme') {
     return true as unknown as T;
+  }
+  if (cmd === 'get_mica_active') {
+    return false as unknown as T;
   }
   if (cmd === 'list_network_adapters') {
     return [

@@ -30,8 +30,8 @@ export function App() {
   const [currentPage, setCurrentPage] = useState<PageType>('network');
   const [isMonitoring, setIsMonitoring] = useState(true);
   const [notification, setNotification] = useState<string | null>(null);
+  const [micaActive, setMicaActive] = useState(false);
 
-  // Core Global Telemetry State
   const [stats, setStats] = useState<GlobalNetworkStats>({
     download_speed_bps: 0,
     upload_speed_bps: 0,
@@ -56,6 +56,7 @@ export function App() {
     allowed_apps_count: 0,
     activated_at: null,
     last_error: null,
+    teardown_report: null,
   });
 
   const [serviceStatus, setServiceStatus] = useState<ServiceStatus>({
@@ -78,9 +79,9 @@ export function App() {
     notifications_enabled: true,
     theme: 'system',
     fail_safe_timeout_seconds: 30,
+    exclusive_exemptions: [],
   });
 
-  // 60-second rolling history buffer (raw unsmoothed values)
   const [history, setHistory] = useState<TrafficHistoryPoint[]>(() => {
     const initial: TrafficHistoryPoint[] = [];
     const now = new Date();
@@ -96,6 +97,36 @@ export function App() {
     }
     return initial;
   });
+
+  // Apply light / dark / system theme + Mica flag to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+    const applyTheme = () => {
+      const mode = settings.theme;
+      const resolved =
+        mode === 'light' || mode === 'dark' ? mode : media.matches ? 'dark' : 'light';
+      root.setAttribute('data-theme', resolved);
+    };
+
+    applyTheme();
+    api.setAppTheme(settings.theme).catch(() => {});
+    media.addEventListener('change', applyTheme);
+    return () => media.removeEventListener('change', applyTheme);
+  }, [settings.theme]);
+
+  useEffect(() => {
+    api
+      .getMicaActive()
+      .then((active) => {
+        setMicaActive(active);
+        document.documentElement.setAttribute('data-mica', active ? 'true' : 'false');
+      })
+      .catch(() => {
+        document.documentElement.setAttribute('data-mica', 'false');
+      });
+  }, []);
 
   const showNotification = useCallback((msg: string) => {
     setNotification(msg);
@@ -135,7 +166,6 @@ export function App() {
     }
   }, [applySnapshot]);
 
-  // Event-driven telemetry subscription + visibility throttling
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let fallbackTimer: ReturnType<typeof setInterval> | undefined;
@@ -153,19 +183,20 @@ export function App() {
     document.addEventListener('visibilitychange', syncVisibility);
 
     if (isTauriEnvironment()) {
-      api.subscribeTelemetry((payload) => {
-        if (active && document.visibilityState === 'visible') {
-          applySnapshot(payload);
-        }
-      }).then((fn) => {
-        if (active) {
-          unlisten = fn;
-        } else {
-          fn();
-        }
-      });
+      api
+        .subscribeTelemetry((payload) => {
+          if (active && document.visibilityState === 'visible') {
+            applySnapshot(payload);
+          }
+        })
+        .then((fn) => {
+          if (active) {
+            unlisten = fn;
+          } else {
+            fn();
+          }
+        });
     } else {
-      // Browser preview fallback polling when visible
       fallbackTimer = setInterval(() => {
         if (document.visibilityState === 'visible') {
           refreshTelemetry();
@@ -182,22 +213,20 @@ export function App() {
     };
   }, [applySnapshot, refreshTelemetry, settings.monitoring_interval_ms]);
 
-  // Load settings on initial mount
   useEffect(() => {
     api.getSettings().then(setSettings).catch(console.error);
   }, []);
 
-  // Action: Toggle Block application
   const handleToggleBlock = useCallback(
     async (proc: ProcessNetworkInfo) => {
       try {
         if (proc.is_blocked) {
           await api.deleteRule(`block-${proc.name}`, proc.exe_path);
-          showNotification(`Unblocked network access for ${proc.name}`);
+          showNotification(`Unblocked network access for ${proc.display_name || proc.name}`);
         } else {
           const rule: NetworkRule = {
             id: `block-${Date.now()}`,
-            app_name: proc.name,
+            app_name: proc.display_name || proc.name,
             executable_path: proc.exe_path,
             rule_type: 'block',
             direction: 'both',
@@ -207,7 +236,7 @@ export function App() {
             updated_at: new Date().toISOString(),
           };
           await api.saveRule(rule);
-          showNotification(`Blocked network access for ${proc.name}`);
+          showNotification(`Blocked network access for ${proc.display_name || proc.name}`);
         }
         refreshTelemetry();
       } catch (err: unknown) {
@@ -217,32 +246,51 @@ export function App() {
     [refreshTelemetry, showNotification]
   );
 
-  // Action: Toggle Exclusive Mode
   const handleToggleExclusive = useCallback(
-    async (targetPid?: number, exePath?: string, appName?: string, creationTime?: number) => {
+    async (
+      targetPid?: number,
+      exePath?: string,
+      appName?: string,
+      creationTime?: number,
+      exemptions?: string[]
+    ) => {
       try {
         if (exclusiveState.is_active) {
           const res = await api.disableExclusiveMode();
           setExclusiveState(res);
           showNotification('Exclusive Mode disabled. Normal network access restored.');
         } else if (targetPid && exePath && appName) {
-          const res = await api.enableExclusiveMode(targetPid, exePath, appName, creationTime);
+          const res = await api.enableExclusiveMode(
+            targetPid,
+            exePath,
+            appName,
+            creationTime,
+            exemptions ?? settings.exclusive_exemptions ?? []
+          );
           setExclusiveState(res);
-          showNotification(`Exclusive Mode active for ${appName}. Other apps restricted.`);
+          showNotification(`Exclusive Mode active for ${appName}.`);
         }
         refreshTelemetry();
       } catch (err: unknown) {
         showNotification(`Exclusive Mode error: ${getErrorMessage(err)}`);
       }
     },
-    [exclusiveState.is_active, refreshTelemetry, showNotification]
+    [exclusiveState.is_active, refreshTelemetry, settings.exclusive_exemptions, showNotification]
   );
 
-  // Action: Emergency Restore
+  const handleUpdateExemptions = useCallback(
+    (exemptions: string[]) => {
+      const next = { ...settings, exclusive_exemptions: exemptions };
+      setSettings(next);
+      api.saveSettings(next).catch(console.error);
+    },
+    [settings]
+  );
+
   const handleEmergencyRestore = useCallback(async () => {
     try {
       await api.emergencyRestore();
-      showNotification('EMERGENCY RESTORE: All BandwidthX filters purged. Normal network active.');
+      showNotification('Emergency Restore complete: all BandwidthX WFP filters removed.');
       refreshTelemetry();
     } catch (err: unknown) {
       showNotification(`Restore error: ${getErrorMessage(err)}`);
@@ -253,15 +301,17 @@ export function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-background text-content-primary overflow-hidden font-sans">
-      {/* Toast Notification */}
       {notification && (
-        <div className="fixed top-4 right-4 z-50 glass-panel-elevated text-content-primary px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium flex items-center space-x-2 border border-accent-primary/50">
-          <span className="w-2 h-2 rounded-full bg-accent-primary"></span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-14 right-4 z-50 fluent-card text-content-primary px-3.5 py-2 rounded-md shadow-lg text-xs font-medium flex items-center space-x-2 border-accent"
+        >
+          <span className="w-2 h-2 rounded-full bg-accent"></span>
           <span>{notification}</span>
         </div>
       )}
 
-      {/* Top Header */}
       <Header
         stats={stats}
         exclusiveState={exclusiveState}
@@ -271,9 +321,7 @@ export function App() {
         onNavigate={setCurrentPage}
       />
 
-      {/* Main Workspace Body */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Left Navigation Sidebar */}
         <Sidebar
           currentPage={currentPage}
           onNavigate={setCurrentPage}
@@ -281,9 +329,10 @@ export function App() {
           blockedCount={blockedCount}
         />
 
-        {/* Scrollable Page Viewport */}
-        <main className="flex-1 overflow-y-auto p-6 bg-background">
-          {(currentPage === 'network' || currentPage === 'overview' || currentPage === 'analytics') && (
+        <main className="flex-1 overflow-y-auto p-5 bg-background">
+          {(currentPage === 'network' ||
+            currentPage === 'overview' ||
+            currentPage === 'analytics') && (
             <NetworkPage
               stats={stats}
               smoothedDownloadBps={smoothedSpeeds.down}
@@ -315,6 +364,8 @@ export function App() {
               exclusiveState={exclusiveState}
               serviceStatus={serviceStatus}
               processes={processes}
+              customExemptions={settings.exclusive_exemptions ?? []}
+              onUpdateExemptions={handleUpdateExemptions}
               onToggleExclusive={handleToggleExclusive}
               onEmergencyRestore={handleEmergencyRestore}
             />
@@ -324,6 +375,7 @@ export function App() {
             <SettingsPage
               settings={settings}
               serviceStatus={serviceStatus}
+              micaActive={micaActive}
               onUpdateSettings={(newSettings) => {
                 setSettings(newSettings);
                 api.saveSettings(newSettings);
@@ -338,7 +390,6 @@ export function App() {
         </main>
       </div>
 
-      {/* Persistent Bottom Status Bar */}
       <StatusBar
         stats={stats}
         serviceStatus={serviceStatus}
