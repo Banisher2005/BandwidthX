@@ -4,7 +4,8 @@ use tokio::net::windows::named_pipe::ClientOptions;
 use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
 use bandwidthx_common::{
-    BANDWIDTHX_IPC_PIPE_NAME, IpcRequest, IpcResponse, ServiceStatus, ExclusiveModeState
+    BANDWIDTHX_IPC_PIPE_NAME, ExclusiveModeState, IpcRequest, IpcResponse, PidByteCounter,
+    ServiceStatus,
 };
 
 /// Authoritative client bridge communicating with the standalone BandwidthX Privileged Service.
@@ -180,6 +181,27 @@ impl ServiceClient {
             IpcResponse::Ok { .. } => Ok(()),
             IpcResponse::Error { message, .. } => Err(message),
             _ => Err("Unexpected response from BandwidthX Service".to_string()),
+        }
+    }
+
+    /// Queries per-PID TCP+UDP byte counters from the service ETW collector.
+    /// Returns `None` when the service is offline or unreachable.
+    pub fn get_process_telemetry(&self) -> Option<(bool, Vec<PidByteCounter>)> {
+        let rt = tokio::runtime::Handle::try_current().ok()?;
+        let res = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_millis(500),
+                    self.send_ipc_request(&IpcRequest::GetProcessTelemetry),
+                )
+                .await
+            })
+        });
+
+        if let Ok(Ok(IpcResponse::ProcessTelemetry { etw_active, counters })) = res {
+            Some((etw_active, counters))
+        } else {
+            None
         }
     }
 

@@ -33,3 +33,38 @@ pub fn decode_frame<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
     serde_json::from_slice(payload)
         .map_err(|e| Error::new(ErrorKind::InvalidData, e))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IpcRequest, IpcResponse, PidByteCounter};
+
+    #[test]
+    fn test_process_telemetry_ipc_roundtrip() {
+        let req = IpcRequest::GetProcessTelemetry;
+        let frame = encode_frame(&req).unwrap();
+        let decoded: IpcRequest = decode_frame(&frame).unwrap();
+        assert!(matches!(decoded, IpcRequest::GetProcessTelemetry));
+
+        let resp = IpcResponse::ProcessTelemetry {
+            etw_active: true,
+            counters: vec![PidByteCounter {
+                pid: 4242,
+                rx_bytes: 1_048_576,
+                tx_bytes: 262_144,
+            }],
+        };
+        let rframe = encode_frame(&resp).unwrap();
+        let rdecoded: IpcResponse = decode_frame(&rframe).unwrap();
+        match rdecoded {
+            IpcResponse::ProcessTelemetry { etw_active, counters } => {
+                assert!(etw_active);
+                assert_eq!(counters.len(), 1);
+                assert_eq!(counters[0].pid, 4242);
+                assert_eq!(counters[0].rx_bytes, 1_048_576);
+                assert_eq!(counters[0].tx_bytes, 262_144);
+            }
+            other => panic!("Unexpected response: {:?}", other),
+        }
+    }
+}

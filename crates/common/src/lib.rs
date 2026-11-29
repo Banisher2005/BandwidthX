@@ -178,6 +178,13 @@ pub struct ServiceStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PidByteCounter {
+    pub pid: u32,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TelemetrySnapshotPayload {
     pub stats: GlobalNetworkStats,
     pub smoothed_download_bps: u64,
@@ -212,6 +219,7 @@ pub enum IpcRequest {
     },
     EmergencyRestore,
     GetActiveFilters,
+    GetProcessTelemetry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,5 +230,9 @@ pub enum IpcResponse {
     Status(ServiceStatus),
     ExclusiveState(ExclusiveModeState),
     FilterCount { count: u32 },
+    ProcessTelemetry {
+        etw_active: bool,
+        counters: Vec<PidByteCounter>,
+    },
     Error { code: u32, message: String },
 }

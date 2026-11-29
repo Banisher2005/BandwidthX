@@ -1,3 +1,5 @@
+mod etw;
+
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
@@ -598,12 +600,30 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         let engine = Arc::new(HardenedWfpEngine::new());
         *ACTIVE_ENGINE.write() = Some(Arc::clone(&engine));
 
+        let etw_collector = match etw::EtwNetworkCollector::start() {
+            Ok(c) => {
+                eprintln!("[ETW] Started Microsoft-Windows-Kernel-Network real-time session.");
+                Some(c)
+            }
+            Err(e) => {
+                eprintln!("[ETW] Warning: Failed to start kernel network trace ({}). Falling back to EStats.", e);
+                None
+            }
+        };
+
         // Report SERVICE_RUNNING to SCM
         update_service_status(SERVICE_RUNNING, 0, 0, 0);
 
         // Run authoritative IPC server loop until shutdown signal arrives
-        if let Err(e) = run_ipc_server(Arc::clone(&engine), shutdown_recv).await {
+        if let Err(e) = run_ipc_server(Arc::clone(&engine), etw_collector.clone(), shutdown_recv).await {
             eprintln!("[Service] IPC server loop encountered error: {}", e);
+        }
+
+        // Stop ETW trace cleanly on exit so no stale named session remains
+        if let Some(ref collector) = etw_collector {
+            collector.stop();
+        } else {
+            etw::stop_named_etw_session(etw::KERNEL_NETWORK_SESSION_NAME);
         }
 
         // Bounded graceful cleanup in the service runtime execution context
@@ -637,6 +657,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
 /// 7. Only then execute request.
 async fn run_ipc_server(
     engine: Arc<HardenedWfpEngine>,
+    etw_collector: Option<Arc<etw::EtwNetworkCollector>>,
     mut shutdown_rx: tokio::sync::broadcast::Receiver<()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut server = create_named_pipe_server(true)?;
@@ -734,8 +755,19 @@ async fn run_ipc_server(
                             is_service_connected: true,
                             exclusive_mode_active: exclusive,
                             active_filter_count: count,
-                            version: "2.3.0".to_string(),
+                            version: env!("CARGO_PKG_VERSION").to_string(),
                         })
+                    }
+                    IpcRequest::GetProcessTelemetry => {
+                        if let Some(ref collector) = etw_collector {
+                            let (etw_active, counters) = collector.snapshot_counters();
+                            IpcResponse::ProcessTelemetry { etw_active, counters }
+                        } else {
+                            IpcResponse::ProcessTelemetry {
+                                etw_active: false,
+                                counters: Vec::new(),
+                            }
+                        }
                     }
                     IpcRequest::GetExclusiveState => {
                         IpcResponse::ExclusiveState(engine_clone.get_exclusive_state())
@@ -1084,7 +1116,8 @@ fn run_console_mode() -> Result<(), Box<dyn std::error::Error>> {
         *ACTIVE_ENGINE.write() = Some(Arc::clone(&engine));
 
         println!("✔ Listening for BandwidthX desktop connections on secured Named Pipe...");
-        run_ipc_server(engine, shutdown_recv).await
+        let etw_collector = etw::EtwNetworkCollector::start().ok();
+        run_ipc_server(engine, etw_collector, shutdown_recv).await
     })
 }
 

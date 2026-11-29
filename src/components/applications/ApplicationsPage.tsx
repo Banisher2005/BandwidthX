@@ -30,6 +30,7 @@ import { api } from '../../services/api';
 interface ApplicationsPageProps {
   processes: ProcessNetworkInfo[];
   rules: NetworkRule[];
+  telemetrySource?: string;
   onToggleBlock: (process: ProcessNetworkInfo) => void;
   onSelectExclusive: (process: ProcessNetworkInfo) => void;
   onRefresh: () => void;
@@ -298,6 +299,7 @@ const VIEWPORT_HEIGHT_PX = 520;
 
 export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
   processes,
+  telemetrySource = 'estats',
   onToggleBlock,
   onSelectExclusive,
   onRefresh,
@@ -457,10 +459,18 @@ export const ApplicationsPage: React.FC<ApplicationsPageProps> = ({
         <div className="flex items-center space-x-2 text-xs">
           <div
             className="px-2.5 py-1 rounded-md fluent-card text-content-secondary flex items-center space-x-1.5 cursor-help"
-            title="TCP bytes are measured from live TCP EStats counters. UDP/QUIC sockets are tracked by endpoint presence."
+            title={
+              telemetrySource === 'etw'
+                ? 'Per-PID TCP+UDP IPv4/IPv6 bytes collected by the privileged service ETW session (Microsoft-Windows-Kernel-Network).'
+                : 'Service ETW inactive: TCP bytes measured via TCP EStats. UDP/QUIC sockets are tracked by presence only.'
+            }
           >
             <Info className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-            <span>TCP EStats (UDP unmeasured)</span>
+            <span>
+              {telemetrySource === 'etw'
+                ? 'ETW Kernel (TCP+UDP)'
+                : 'TCP EStats (UDP unmeasured)'}
+            </span>
           </div>
 
           <button

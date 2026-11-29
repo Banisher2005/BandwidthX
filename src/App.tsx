@@ -45,6 +45,7 @@ export function App() {
   });
 
   const [smoothedSpeeds, setSmoothedSpeeds] = useState({ down: 0, up: 0 });
+  const [telemetrySource, setTelemetrySource] = useState<string>('estats');
   const [processes, setProcesses] = useState<ProcessNetworkInfo[]>([]);
   const [exclusiveState, setExclusiveState] = useState<ExclusiveModeState>({
     is_active: false,
@@ -139,6 +140,7 @@ export function App() {
       down: payload.smoothed_download_bps,
       up: payload.smoothed_upload_bps,
     });
+    setTelemetrySource(payload.telemetry_source || 'estats');
     setProcesses(payload.processes);
     setExclusiveState(payload.exclusive_state);
     setServiceStatus(payload.service_status);
@@ -346,6 +348,7 @@ export function App() {
             <ApplicationsPage
               processes={processes}
               rules={rules}
+              telemetrySource={telemetrySource}
               onToggleBlock={handleToggleBlock}
               onSelectExclusive={() => {
                 setCurrentPage('exclusive');

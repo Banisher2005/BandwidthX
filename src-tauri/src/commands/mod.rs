@@ -42,9 +42,17 @@ impl AppState {
             .map(|r| r.executable_path.clone())
             .collect();
 
-        let snapshot = self
-            .centralized_telemetry
-            .get_snapshot(exclusive_state.target_exe_path.as_deref(), &blocked_paths);
+        let etw_data = if service_status.is_running {
+            self.service.get_process_telemetry()
+        } else {
+            None
+        };
+
+        let snapshot = self.centralized_telemetry.get_snapshot_with_etw(
+            exclusive_state.target_exe_path.as_deref(),
+            &blocked_paths,
+            etw_data,
+        );
 
         TelemetrySnapshotPayload {
             stats: snapshot.global_stats,
@@ -54,7 +62,7 @@ impl AppState {
             exclusive_state,
             service_status,
             rules,
-            telemetry_source: "estats".to_string(),
+            telemetry_source: snapshot.telemetry_source,
         }
     }
 
