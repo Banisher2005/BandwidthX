@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Clippy, and Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend lint
+        run: npm run lint
+
+      - name: Frontend typecheck & bundle
+        run: npm run build
+
+      - name: Frontend unit tests
+        run: npm test
+
+      - name: Rust format check
+        run: cargo fmt --check
+
+      - name: Rust Clippy check
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace unit & integration tests
+        run: |
+          cargo test --workspace --exclude bandwidthx-service
+          cargo test -p bandwidthx-service --bin bandwidthx-service

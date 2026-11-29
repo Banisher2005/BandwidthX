@@ -43,8 +43,29 @@ export const WindowsServicesPage: React.FC<WindowsServicesPageProps> = ({
   };
 
   useEffect(() => {
-    fetchServices();
-  }, []);
+    let cancelled = false;
+    api
+      .getWindowsServicesList()
+      .then((list) => {
+        if (!cancelled) {
+          setServices(list);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : String(err);
+          onNotification(`Error loading services: ${msg}`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onNotification]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

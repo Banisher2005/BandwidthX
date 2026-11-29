@@ -1,13 +1,10 @@
 import React, { useState } from 'react';
-import { 
-  Download, 
-  Calendar, 
-  ArrowDownCircle, 
-  ArrowUpCircle, 
-  Filter, 
-  PieChart as PieIcon, 
+import {
+  Calendar,
+  ArrowDownCircle,
+  ArrowUpCircle,
   BarChart2,
-  FileSpreadsheet
+  FileSpreadsheet,
 } from 'lucide-react';
 import { 
   BarChart, 
@@ -60,15 +57,17 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           <Calendar className="w-4 h-4 text-[#91DB79]" />
           <span className="text-sm font-semibold text-[#EDF5F0]">Telemetry Interval:</span>
           <div className="flex items-center space-x-1">
-            {[
-              { id: 'hourly', label: 'Last 24 Hours' },
-              { id: 'daily', label: 'Last 7 Days' },
-              { id: 'weekly', label: 'Last 30 Days' },
-              { id: 'monthly', label: 'All-Time' },
-            ].map((tab) => (
+            {(
+              [
+                { id: 'hourly', label: 'Last 24 Hours' },
+                { id: 'daily', label: 'Last 7 Days' },
+                { id: 'weekly', label: 'Last 30 Days' },
+                { id: 'monthly', label: 'All-Time' },
+              ] as const
+            ).map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => setTimeRange(tab.id as any)}
+                onClick={() => setTimeRange(tab.id)}
                 className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
                   timeRange === tab.id
                     ? 'bg-[#192223] text-[#91DB79] border border-[#91DB79]/30'

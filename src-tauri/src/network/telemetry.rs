@@ -243,3 +243,59 @@ impl CentralizedTelemetryManager {
         &self.telemetry_engine
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_etw_rates_baseline_delta_and_reset() {
+        let engine = Arc::new(NetworkTelemetryEngine::new());
+        let proc_mgr = Arc::new(ProcessManager::new());
+        let mgr = CentralizedTelemetryManager::new(engine, proc_mgr);
+
+        // First call records baseline only and yields no synthetic rates
+        let first = mgr.compute_etw_rates(&[PidByteCounter {
+            pid: 555,
+            rx_bytes: 1_000,
+            tx_bytes: 500,
+        }]);
+        assert!(first.is_empty());
+
+        // Backdate baseline timestamp so dt >= 0.25s without flakiness
+        {
+            let mut prev = mgr.etw_prev.lock();
+            let (_, map) = prev.take().unwrap();
+            *prev = Some((Instant::now() - Duration::from_secs(1), map));
+        }
+
+        // Second call computes accurate deltas (rx +2000, tx +1000 over ~1s)
+        let second = mgr.compute_etw_rates(&[PidByteCounter {
+            pid: 555,
+            rx_bytes: 3_000,
+            tx_bytes: 1_500,
+        }]);
+        let sample = second.get(&555).expect("PID 555 rate sample");
+        assert_eq!(sample.down_delta_bytes, 2_000);
+        assert_eq!(sample.up_delta_bytes, 1_000);
+        assert!(sample.down_bps > 1_500 && sample.down_bps <= 2_200);
+        assert!(sample.up_bps > 700 && sample.up_bps <= 1_100);
+
+        // Simulate counter reset (smaller counter values) -> must saturate cleanly to 0
+        {
+            let mut prev = mgr.etw_prev.lock();
+            let (_, map) = prev.take().unwrap();
+            *prev = Some((Instant::now() - Duration::from_secs(1), map));
+        }
+        let reset = mgr.compute_etw_rates(&[PidByteCounter {
+            pid: 555,
+            rx_bytes: 100,
+            tx_bytes: 50,
+        }]);
+        let reset_sample = reset.get(&555).expect("PID 555 reset sample");
+        assert_eq!(reset_sample.down_delta_bytes, 0);
+        assert_eq!(reset_sample.up_delta_bytes, 0);
+        assert_eq!(reset_sample.down_bps, 0);
+        assert_eq!(reset_sample.up_bps, 0);
+    }
+}

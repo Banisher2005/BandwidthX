@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   PageType,
   GlobalNetworkStats,
@@ -11,6 +11,7 @@ import {
   TelemetrySnapshotPayload,
 } from './types';
 import { api, isTauriEnvironment } from './services/api';
+import { formatSpeedWithHysteresis } from './utils/format';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { StatusBar } from './components/layout/StatusBar';
@@ -28,7 +29,11 @@ function getErrorMessage(err: unknown): string {
 
 export function App() {
   const [currentPage, setCurrentPage] = useState<PageType>('network');
-  const [isMonitoring, setIsMonitoring] = useState(true);
+  const [isMonitoring, setIsMonitoring] = useState(
+    () => typeof document === 'undefined' || document.visibilityState === 'visible'
+  );
+  const downUnitRef = useRef(-1);
+  const upUnitRef = useRef(-1);
   const [notification, setNotification] = useState<string | null>(null);
   const [micaActive, setMicaActive] = useState(false);
 
@@ -44,7 +49,12 @@ export function App() {
     is_connected: false,
   });
 
-  const [smoothedSpeeds, setSmoothedSpeeds] = useState({ down: 0, up: 0 });
+  const [smoothedSpeeds, setSmoothedSpeeds] = useState({
+    down: 0,
+    up: 0,
+    downUnitIndex: -1,
+    upUnitIndex: -1,
+  });
   const [telemetrySource, setTelemetrySource] = useState<string>('estats');
   const [processes, setProcesses] = useState<ProcessNetworkInfo[]>([]);
   const [exclusiveState, setExclusiveState] = useState<ExclusiveModeState>({
@@ -136,9 +146,21 @@ export function App() {
 
   const applySnapshot = useCallback((payload: TelemetrySnapshotPayload) => {
     setStats(payload.stats);
+    const nextDownFmt = formatSpeedWithHysteresis(
+      payload.smoothed_download_bps,
+      downUnitRef.current
+    );
+    downUnitRef.current = nextDownFmt.unitIndex;
+    const nextUpFmt = formatSpeedWithHysteresis(
+      payload.smoothed_upload_bps,
+      upUnitRef.current
+    );
+    upUnitRef.current = nextUpFmt.unitIndex;
     setSmoothedSpeeds({
       down: payload.smoothed_download_bps,
       up: payload.smoothed_upload_bps,
+      downUnitIndex: nextDownFmt.unitIndex,
+      upUnitIndex: nextUpFmt.unitIndex,
     });
     setTelemetrySource(payload.telemetry_source || 'estats');
     setProcesses(payload.processes);
@@ -173,16 +195,18 @@ export function App() {
     let fallbackTimer: ReturnType<typeof setInterval> | undefined;
     let active = true;
 
-    const syncVisibility = () => {
+    const handleVisibilityChange = () => {
       const visible = document.visibilityState === 'visible';
       setIsMonitoring(visible);
       api.setTelemetrySubscription(true, visible).catch(console.error);
     };
 
-    refreshTelemetry();
-    syncVisibility();
+    void api.getTelemetrySnapshot().then(applySnapshot).catch(console.error);
+    api
+      .setTelemetrySubscription(true, document.visibilityState === 'visible')
+      .catch(console.error);
 
-    document.addEventListener('visibilitychange', syncVisibility);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     if (isTauriEnvironment()) {
       api
@@ -208,7 +232,7 @@ export function App() {
 
     return () => {
       active = false;
-      document.removeEventListener('visibilitychange', syncVisibility);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       api.setTelemetrySubscription(false, false).catch(() => {});
       if (unlisten) unlisten();
       if (fallbackTimer) clearInterval(fallbackTimer);
@@ -369,6 +393,8 @@ export function App() {
               stats={stats}
               smoothedDownloadBps={smoothedSpeeds.down}
               smoothedUploadBps={smoothedSpeeds.up}
+              downUnitIndex={smoothedSpeeds.downUnitIndex}
+              upUnitIndex={smoothedSpeeds.upUnitIndex}
               history={history}
               speedTestEndpoint={settings.speed_test_endpoint}
             />

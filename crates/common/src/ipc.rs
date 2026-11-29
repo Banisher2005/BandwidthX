@@ -71,4 +71,33 @@ mod tests {
             other => panic!("Unexpected response: {:?}", other),
         }
     }
+
+    #[test]
+    fn test_ipc_oversized_malformed_and_truncated_frames() {
+        // 1. Oversized payload (> MAX_IPC_FRAME_SIZE) must fail encoding
+        let huge = IpcResponse::Ok {
+            message: "x".repeat(MAX_IPC_FRAME_SIZE + 64),
+        };
+        let enc_err = encode_frame(&huge).unwrap_err();
+        assert_eq!(enc_err.kind(), ErrorKind::InvalidData);
+
+        // 2. Truncated header (< 4 bytes) must return UnexpectedEof
+        let short_err = decode_frame::<IpcRequest>(&[0, 0, 1]).unwrap_err();
+        assert_eq!(short_err.kind(), ErrorKind::UnexpectedEof);
+
+        // 3. Truncated body (declared length exceeds available bytes) must return UnexpectedEof
+        let mut incomplete = Vec::new();
+        incomplete.extend_from_slice(&64u32.to_be_bytes());
+        incomplete.extend_from_slice(br#"{"type":"Ping"}"#);
+        let inc_err = decode_frame::<IpcRequest>(&incomplete).unwrap_err();
+        assert_eq!(inc_err.kind(), ErrorKind::UnexpectedEof);
+
+        // 4. Malformed JSON payload must return InvalidData
+        let bad_json = b"{not-valid-json";
+        let mut bad_frame = Vec::new();
+        bad_frame.extend_from_slice(&(bad_json.len() as u32).to_be_bytes());
+        bad_frame.extend_from_slice(bad_json);
+        let parse_err = decode_frame::<IpcRequest>(&bad_frame).unwrap_err();
+        assert_eq!(parse_err.kind(), ErrorKind::InvalidData);
+    }
 }

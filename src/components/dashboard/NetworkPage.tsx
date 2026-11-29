@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Play,
   Square,
@@ -34,6 +34,8 @@ interface NetworkPageProps {
   stats: GlobalNetworkStats;
   smoothedDownloadBps?: number;
   smoothedUploadBps?: number;
+  downUnitIndex?: number;
+  upUnitIndex?: number;
   history: TrafficHistoryPoint[];
   speedTestEndpoint?: string;
 }
@@ -42,6 +44,8 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   stats,
   smoothedDownloadBps,
   smoothedUploadBps,
+  downUnitIndex = -1,
+  upUnitIndex = -1,
   history,
   speedTestEndpoint,
 }) => {
@@ -61,8 +65,6 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   });
 
   const [testActive, setTestActive] = useState(false);
-  const downUnitRef = useRef(-1);
-  const upUnitRef = useRef(-1);
 
   useEffect(() => {
     let timer: ReturnType<typeof setInterval>;
@@ -118,10 +120,8 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
   const displayDownBps = smoothedDownloadBps ?? stats.download_speed_bps;
   const displayUpBps = smoothedUploadBps ?? stats.upload_speed_bps;
-  const formattedDown = formatSpeedWithHysteresis(displayDownBps, downUnitRef.current);
-  downUnitRef.current = formattedDown.unitIndex;
-  const formattedUp = formatSpeedWithHysteresis(displayUpBps, upUnitRef.current);
-  upUnitRef.current = formattedUp.unitIndex;
+  const formattedDown = formatSpeedWithHysteresis(displayDownBps, downUnitIndex);
+  const formattedUp = formatSpeedWithHysteresis(displayUpBps, upUnitIndex);
 
   return (
     <div className="space-y-4 max-w-6xl mx-auto pb-6">

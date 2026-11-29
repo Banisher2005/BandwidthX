@@ -28,9 +28,21 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Frontend lint, build & unit tests
+        run: |
+          npm run lint
+          npm run build
+          npm test
+
+      - name: Rust format & Clippy check
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Build privileged Windows service
         run: cargo build --release -p bandwidthx-service
@@ -45,7 +57,9 @@ jobs:
           Write-Host "Staged service binary: $($staged.FullName) ($($staged.Length) bytes)"
 
       - name: Run automated test suite
-        run: cargo test --workspace --exclude bandwidthx-service
+        run: |
+          cargo test --workspace --exclude bandwidthx-service
+          cargo test -p bandwidthx-service --bin bandwidthx-service
 
       - name: Build NSIS setup executable
         run: npx tauri build --bundles nsis

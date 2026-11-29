@@ -185,3 +185,45 @@ fn test_live_process_identity_resolution() {
         "Every process must have a non-empty display_name"
     );
 }
+
+#[test]
+fn test_service_safety_classification_and_protected_stop_rejection() {
+    use bandwidthx_app_lib::service::{ServiceSafetyClassification, WindowsServiceManager};
+
+    assert_eq!(
+        WindowsServiceManager::classify_service("BFE", None),
+        ServiceSafetyClassification::Protected
+    );
+    assert_eq!(
+        WindowsServiceManager::classify_service("mpssvc", None),
+        ServiceSafetyClassification::Protected
+    );
+    assert_eq!(
+        WindowsServiceManager::classify_service("Dnscache", None),
+        ServiceSafetyClassification::Protected
+    );
+    assert_eq!(
+        WindowsServiceManager::classify_service(
+            "Spooler",
+            Some(r"C:\Windows\System32\spoolsv.exe")
+        ),
+        ServiceSafetyClassification::System
+    );
+    assert_eq!(
+        WindowsServiceManager::classify_service(
+            "CustomAppSvc",
+            Some(r"C:\Program Files\Vendor\svc.exe")
+        ),
+        ServiceSafetyClassification::User
+    );
+
+    let mgr = WindowsServiceManager::new();
+    let stop_err = mgr
+        .stop_service("BFE")
+        .expect_err("Stopping protected service must be rejected");
+    assert!(
+        stop_err.contains("protected Windows core service"),
+        "Unexpected error: {}",
+        stop_err
+    );
+}

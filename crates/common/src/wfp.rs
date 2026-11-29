@@ -814,3 +814,49 @@ struct MIB_TCP6ROW_OWNER_PID_RAW {
     state: u32,
     owning_pid: u32,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_emergency_restore_resets_state_and_filters() {
+        let engine = HardenedWfpEngine::new();
+        engine.is_exclusive_active.store(true, Ordering::SeqCst);
+        engine.active_filter_count.store(12, Ordering::SeqCst);
+        engine.added_filter_ids.lock().extend([101, 102, 103]);
+        *engine.exclusive_state.lock() = ExclusiveModeState {
+            is_active: true,
+            target_pid: Some(4321),
+            target_creation_time: Some(999_999),
+            target_app_name: Some("TestApp".to_string()),
+            target_exe_path: Some(r"C:\Apps\TestApp.exe".to_string()),
+            allowed_exemptions: vec![r"C:\Apps\Helper.exe".to_string()],
+            ..ExclusiveModeState::default()
+        };
+
+        engine.emergency_restore();
+
+        assert!(!engine.is_exclusive_active.load(Ordering::SeqCst));
+        assert_eq!(engine.get_active_filter_count(), 0);
+        assert!(engine.added_filter_ids.lock().is_empty());
+        let state = engine.get_exclusive_state();
+        assert!(!state.is_active);
+        assert_eq!(state.target_pid, None);
+        assert!(state
+            .allowed_exemptions
+            .contains(&"svchost.exe".to_string()));
+    }
+
+    #[test]
+    fn test_disable_exclusive_mode_returns_clean_default_state() {
+        let engine = HardenedWfpEngine::new();
+        engine.is_exclusive_active.store(true, Ordering::SeqCst);
+        engine.active_filter_count.store(4, Ordering::SeqCst);
+
+        let restored = engine.disable_exclusive_mode();
+        assert!(!restored.is_active);
+        assert_eq!(restored.target_pid, None);
+        assert_eq!(engine.get_active_filter_count(), 0);
+    }
+}

@@ -278,7 +278,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           ) : (
             topConsumers.map((proc) => {
-              const totalSpeed = proc.download_bytes_sec + proc.upload_bytes_sec;
               return (
                 <div
                   key={`${proc.pid}-${proc.name}`}

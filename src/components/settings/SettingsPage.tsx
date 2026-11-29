@@ -32,14 +32,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onEmergencyRestore,
   onNotification,
 }) => {
-  const [localSettings, setLocalSettings] = useState<AppSettings>(settings);
+  const [draftSettings, setDraftSettings] = useState<AppSettings | null>(null);
+  const localSettings = draftSettings ?? settings;
+  const setLocalSettings = (updater: React.SetStateAction<AppSettings>) => {
+    setDraftSettings((prev) =>
+      typeof updater === 'function' ? updater(prev ?? settings) : updater
+    );
+  };
   const [isSaved, setIsSaved] = useState(false);
   const [adapters, setAdapters] = useState<NetworkAdapterInfo[]>([]);
   const [showVirtualAdapters, setShowVirtualAdapters] = useState(false);
-
-  useEffect(() => {
-    setLocalSettings(settings);
-  }, [settings]);
 
   useEffect(() => {
     api.listNetworkAdapters().then(setAdapters).catch(console.error);
@@ -49,6 +51,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const handleSave = () => {
     onUpdateSettings(localSettings);
+    setDraftSettings(null);
     setIsSaved(true);
     if (onNotification) {
       onNotification('Settings saved');
