@@ -30,11 +30,17 @@ rusqlite = { version = "0.33", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 parking_lot = "0.12"
 uuid = { version = "1.13", features = ["v4"] }
+png = "0.18"
+base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_WinTrust",
     "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_IO",
@@ -48,5 +54,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }

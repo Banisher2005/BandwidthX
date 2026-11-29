@@ -95,6 +95,16 @@ impl Default for ExclusiveModeState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureStatus {
+    Microsoft,
+    Signed,
+    Unsigned,
+    #[default]
+    Unknown,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessNetworkInfo {
     pub pid: u32,
@@ -102,6 +112,20 @@ pub struct ProcessNetworkInfo {
     pub creation_time: u64,
     pub name: String,
     pub exe_path: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub signature_status: SignatureStatus,
+    #[serde(default)]
+    pub icon_data_url: Option<String>,
+    #[serde(default)]
+    pub hosted_services: Vec<String>,
+    #[serde(default)]
+    pub package_name: Option<String>,
+    #[serde(default)]
+    pub is_protected: bool,
     pub download_bytes_sec: u64,
     pub upload_bytes_sec: u64,
     pub total_download_bytes: u64,

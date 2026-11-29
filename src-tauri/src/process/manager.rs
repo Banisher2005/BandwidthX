@@ -9,6 +9,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use bandwidthx_common::ProcessNetworkInfo;
 use crate::network::iphelper::{PidTrafficSample, SocketInfo};
+use crate::process::identity::ProcessIdentityResolver;
 
 struct TrackedProcess {
     creation_time: u64,
@@ -20,6 +21,7 @@ struct TrackedProcess {
 pub struct ProcessManager {
     // Map of PID -> TrackedProcess (for PID reuse protection and cumulative totals)
     process_tracker: Mutex<HashMap<u32, TrackedProcess>>,
+    identity_resolver: ProcessIdentityResolver,
 }
 
 impl Default for ProcessManager {
@@ -32,6 +34,7 @@ impl ProcessManager {
     pub fn new() -> Self {
         Self {
             process_tracker: Mutex::new(HashMap::new()),
+            identity_resolver: ProcessIdentityResolver::new(),
         }
     }
 
@@ -165,11 +168,20 @@ impl ProcessManager {
             tracked.total_download += sample.down_delta_bytes;
             tracked.total_upload += sample.up_delta_bytes;
 
+            let identity = self.identity_resolver.resolve(pid, &exe_path, &name);
+
             processes.push(ProcessNetworkInfo {
                 pid,
                 creation_time,
                 name,
                 exe_path,
+                display_name: identity.display_name,
+                publisher: identity.publisher,
+                signature_status: identity.signature_status,
+                icon_data_url: identity.icon_data_url,
+                hosted_services: identity.hosted_services,
+                package_name: identity.package_name,
+                is_protected: identity.is_protected,
                 download_bytes_sec: sample.down_bps,
                 upload_bytes_sec: sample.up_bps,
                 total_download_bytes: tracked.total_download,

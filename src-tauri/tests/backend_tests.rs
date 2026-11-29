@@ -106,3 +106,42 @@ fn test_sqlite_analytics_batch() {
 
     let _ = std::fs::remove_file(temp_db);
 }
+
+#[test]
+fn test_live_process_identity_resolution() {
+    use bandwidthx_app_lib::network::CentralizedTelemetryManager;
+    use bandwidthx_app_lib::process::ProcessManager;
+    use std::sync::Arc;
+
+    let engine = Arc::new(NetworkTelemetryEngine::new());
+    let proc_mgr = Arc::new(ProcessManager::new());
+    let mgr = CentralizedTelemetryManager::new(engine, proc_mgr);
+    let snap = mgr.sample_fresh(None, &[]);
+
+    assert!(!snap.processes.is_empty(), "Expected active network processes");
+    let total = snap.processes.len().min(20);
+    let mut named = 0usize;
+    let mut with_icon = 0usize;
+    for p in snap.processes.iter().take(20) {
+        if !p.display_name.is_empty() {
+            named += 1;
+        }
+        if p.icon_data_url.is_some() {
+            with_icon += 1;
+        }
+        println!(
+            "PID={:<6} raw={:<24} display={:<36} sig={:?} icon={} protected={}",
+            p.pid,
+            p.name,
+            p.display_name,
+            p.signature_status,
+            p.icon_data_url.is_some(),
+            p.is_protected
+        );
+    }
+    println!(
+        "Identity summary (first {} processes): named={}/{}, icons={}/{}",
+        total, named, total, with_icon, total
+    );
+    assert_eq!(named, total, "Every process must have a non-empty display_name");
+}
