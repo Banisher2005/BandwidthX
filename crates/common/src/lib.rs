@@ -12,8 +12,12 @@ pub const BANDWIDTHX_PROVIDER_GUID: &str = "87b4699e-5bdf-4cb8-9b88-14f77c862bc1
 /// {D0B27163-95D4-4A47-A7EB-29DF34220AA5}
 pub const BANDWIDTHX_SUBLAYER_GUID: &str = "d0b27163-95d4-4a47-a7eb-29df34220aa5";
 
-/// Named Pipe address for local secure IPC between UI backend and privileged Windows Service
+/// Named Pipe address for local secure IPC between elevated UI backend and privileged Windows Service
 pub const BANDWIDTHX_IPC_PIPE_NAME: &str = r"\\.\pipe\BandwidthX_IPC";
+
+/// Named Pipe address for read-only telemetry (status, exclusive state, ETW per-PID counters)
+/// accessible to unprivileged desktop sessions without elevation.
+pub const BANDWIDTHX_READONLY_PIPE_NAME: &str = r"\\.\pipe\BandwidthX_Telemetry_RO";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

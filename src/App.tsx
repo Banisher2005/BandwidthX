@@ -333,6 +333,14 @@ export function App() {
     }
   }, [refreshTelemetry, showNotification]);
 
+  const handleElevateSession = useCallback(async () => {
+    try {
+      await api.relaunchElevated();
+    } catch (err: unknown) {
+      showNotification(`Elevation cancelled: ${getErrorMessage(err)}`);
+    }
+  }, [showNotification]);
+
   const blockedCount = processes.filter((p) => p.is_blocked).length;
 
   return (
@@ -383,6 +391,23 @@ export function App() {
                 className="px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs shrink-0"
               >
                 Start Service
+              </button>
+            </div>
+          )}
+          {!serviceStatus.is_elevated && (
+            <div
+              role="status"
+              className="mb-4 max-w-6xl mx-auto px-4 py-2 rounded-md bg-surface-secondary border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+            >
+              <div className="text-content-secondary">
+                <span className="font-semibold text-content-primary">Standard User Mode</span> — Live monitoring &amp; ETW telemetry are active. Firewall blocking, Exclusive Mode, process termination, and service controls require UAC elevation.
+              </div>
+              <button
+                type="button"
+                onClick={handleElevateSession}
+                className="px-3 py-1 rounded-md bg-surface-tertiary hover:bg-accent hover:text-accent-fg border border-border-subtle text-content-primary font-semibold text-xs shrink-0 transition-colors"
+              >
+                Elevate Session
               </button>
             </div>
           )}

@@ -3,9 +3,20 @@ use crate::process::ProcessManager;
 use crate::service::{ServiceClient, WindowsServiceInfo, WindowsServiceManager};
 use crate::storage::Database;
 use bandwidthx_common::{
-    ExclusiveModeState, GlobalNetworkStats, NetworkAdapterInfo, NetworkRule, ProcessNetworkInfo,
-    RuleType, ServiceStatus, TelemetrySnapshotPayload,
+    ExclusiveModeState, GlobalNetworkStats, HardenedWfpEngine, NetworkAdapterInfo, NetworkRule,
+    ProcessNetworkInfo, RuleType, ServiceStatus, TelemetrySnapshotPayload,
 };
+
+fn require_admin_privileges(action: &str) -> Result<(), String> {
+    if HardenedWfpEngine::is_admin() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Administrator privileges are required to {}. Click 'Elevate Session' to approve UAC.",
+            action
+        ))
+    }
+}
 use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -141,6 +152,7 @@ pub fn terminate_process(
     pid: u32,
     claimed_creation_time: Option<u64>,
 ) -> Result<bool, String> {
+    require_admin_privileges("terminate processes")?;
     state
         .process_mgr
         .terminate_process(pid, claimed_creation_time.unwrap_or(0))
@@ -177,6 +189,7 @@ pub fn start_windows_service(
     state: State<'_, AppState>,
     service_name: String,
 ) -> Result<bool, String> {
+    require_admin_privileges("start Windows services")?;
     state.windows_services.start_service(&service_name)
 }
 
@@ -185,6 +198,7 @@ pub fn stop_windows_service(
     state: State<'_, AppState>,
     service_name: String,
 ) -> Result<bool, String> {
+    require_admin_privileges("stop Windows services")?;
     state.windows_services.stop_service(&service_name)
 }
 
@@ -193,6 +207,7 @@ pub fn restart_windows_service(
     state: State<'_, AppState>,
     service_name: String,
 ) -> Result<bool, String> {
+    require_admin_privileges("restart Windows services")?;
     state.windows_services.restart_service(&service_name)
 }
 
@@ -210,6 +225,7 @@ pub fn enable_exclusive_mode(
     app_name: String,
     exemptions: Option<Vec<String>>,
 ) -> Result<ExclusiveModeState, String> {
+    require_admin_privileges("enable Exclusive Mode")?;
     state.service.enable_exclusive_mode(
         target_pid,
         target_creation_time.unwrap_or(0),
@@ -240,6 +256,7 @@ pub fn set_app_theme(app: tauri::AppHandle, theme: String) -> bool {
 
 #[tauri::command]
 pub fn disable_exclusive_mode(state: State<'_, AppState>) -> Result<ExclusiveModeState, String> {
+    require_admin_privileges("disable Exclusive Mode")?;
     state.service.disable_exclusive_mode()
 }
 
@@ -251,6 +268,7 @@ pub fn get_rules(state: State<'_, AppState>) -> Vec<NetworkRule> {
 #[tauri::command]
 pub fn save_rule(state: State<'_, AppState>, rule: NetworkRule) -> Result<NetworkRule, String> {
     if rule.enabled && rule.rule_type == RuleType::Block {
+        require_admin_privileges("enforce application firewall blocks")?;
         let _ = state
             .service
             .block_application(&rule.executable_path, &rule.app_name);
@@ -272,9 +290,10 @@ pub fn delete_rule(
 }
 
 #[tauri::command]
-pub fn emergency_restore(state: State<'_, AppState>) -> bool {
+pub fn emergency_restore(state: State<'_, AppState>) -> Result<bool, String> {
+    require_admin_privileges("execute Emergency Restore")?;
     state.service.emergency_restore();
-    true
+    Ok(true)
 }
 
 #[tauri::command]
@@ -284,7 +303,45 @@ pub fn get_service_status(state: State<'_, AppState>) -> ServiceStatus {
 
 #[tauri::command]
 pub fn start_bandwidthx_service(state: State<'_, AppState>) -> Result<bool, String> {
+    require_admin_privileges("start the BandwidthX Service")?;
     state.windows_services.start_service("BandwidthX")
+}
+
+#[tauri::command]
+pub fn relaunch_elevated(app: tauri::AppHandle) -> Result<bool, String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_wide: Vec<u16> = exe_path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let verb_wide: Vec<u16> = "runas\0".encode_utf16().collect();
+
+    // Release mutex so the elevated instance becomes the sole foreground owner
+    crate::release_single_instance_mutex();
+
+    let res = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb_wide.as_ptr(),
+            exe_wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+
+    if res > 32 {
+        app.exit(0);
+        Ok(true)
+    } else {
+        // Re-acquire single-instance lock if the user declined UAC
+        let _ = crate::acquire_single_instance_or_focus_existing();
+        Err("UAC elevation was cancelled or failed".to_string())
+    }
 }
 
 #[tauri::command]

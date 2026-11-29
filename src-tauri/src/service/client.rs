@@ -2,7 +2,7 @@ use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
 use bandwidthx_common::{
     ExclusiveModeState, IpcRequest, IpcResponse, PidByteCounter, ServiceStatus,
-    BANDWIDTHX_IPC_PIPE_NAME,
+    BANDWIDTHX_IPC_PIPE_NAME, BANDWIDTHX_READONLY_PIPE_NAME,
 };
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,9 +28,13 @@ impl ServiceClient {
         }
     }
 
-    /// Sends an IPC request to the privileged Windows Service via length-prefixed Named Pipe
-    pub async fn send_ipc_request(&self, request: &IpcRequest) -> Result<IpcResponse, String> {
-        let mut client = match ClientOptions::new().open(BANDWIDTHX_IPC_PIPE_NAME) {
+    /// Sends an IPC request to the privileged Windows Service over an explicit Named Pipe
+    async fn send_ipc_on_pipe(
+        &self,
+        pipe_name: &str,
+        request: &IpcRequest,
+    ) -> Result<IpcResponse, String> {
+        let mut client = match ClientOptions::new().open(pipe_name) {
             Ok(pipe) => pipe,
             Err(e) => {
                 return Err(format!(
@@ -70,6 +74,28 @@ impl ServiceClient {
         decode_frame::<IpcResponse>(&full_frame).map_err(|e| format!("IPC decode error: {}", e))
     }
 
+    /// Sends a mutating/control IPC request on the elevated administrator pipe.
+    pub async fn send_ipc_request(&self, request: &IpcRequest) -> Result<IpcResponse, String> {
+        self.send_ipc_on_pipe(BANDWIDTHX_IPC_PIPE_NAME, request)
+            .await
+    }
+
+    /// Sends a read-only telemetry request on the unprivileged telemetry pipe,
+    /// falling back to the admin pipe only when the caller already holds elevation.
+    pub async fn send_readonly_request(&self, request: &IpcRequest) -> Result<IpcResponse, String> {
+        match self
+            .send_ipc_on_pipe(BANDWIDTHX_READONLY_PIPE_NAME, request)
+            .await
+        {
+            Ok(resp) => Ok(resp),
+            Err(_) if HardenedWfpEngine::is_admin() => {
+                self.send_ipc_on_pipe(BANDWIDTHX_IPC_PIPE_NAME, request)
+                    .await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Queries authoritative service status directly from the running service
     pub fn get_service_status(&self) -> ServiceStatus {
         let is_elevated = HardenedWfpEngine::is_admin();
@@ -80,13 +106,14 @@ impl ServiceClient {
                 handle.block_on(async {
                     tokio::time::timeout(
                         Duration::from_millis(500),
-                        self.send_ipc_request(&IpcRequest::GetStatus),
+                        self.send_readonly_request(&IpcRequest::GetStatus),
                     )
                     .await
                 })
             });
 
-            if let Ok(Ok(IpcResponse::Status(status))) = res {
+            if let Ok(Ok(IpcResponse::Status(mut status))) = res {
+                status.is_elevated = is_elevated;
                 return status;
             }
         }
@@ -98,7 +125,7 @@ impl ServiceClient {
             is_service_connected: false,
             exclusive_mode_active: false,
             active_filter_count: 0,
-            version: "3.0.0".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
 
@@ -110,7 +137,7 @@ impl ServiceClient {
                 handle.block_on(async {
                     tokio::time::timeout(
                         Duration::from_millis(500),
-                        self.send_ipc_request(&IpcRequest::GetExclusiveState),
+                        self.send_readonly_request(&IpcRequest::GetExclusiveState),
                     )
                     .await
                 })
@@ -228,7 +255,7 @@ impl ServiceClient {
             rt.block_on(async {
                 tokio::time::timeout(
                     Duration::from_millis(500),
-                    self.send_ipc_request(&IpcRequest::GetProcessTelemetry),
+                    self.send_readonly_request(&IpcRequest::GetProcessTelemetry),
                 )
                 .await
             })

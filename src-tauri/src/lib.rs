@@ -5,7 +5,7 @@ pub mod service;
 pub mod storage;
 
 use parking_lot::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{
@@ -19,7 +19,21 @@ use process::ProcessManager;
 use service::{ServiceClient, WindowsServiceManager};
 use storage::Database;
 
-fn acquire_single_instance_or_focus_existing() -> Option<windows_sys::Win32::Foundation::HANDLE> {
+static INSTANCE_MUTEX_RAW: AtomicIsize = AtomicIsize::new(0);
+
+pub fn release_single_instance_mutex() {
+    let raw = INSTANCE_MUTEX_RAW.swap(0, Ordering::SeqCst);
+    if raw != 0 {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(
+                raw as windows_sys::Win32::Foundation::HANDLE,
+            );
+        }
+    }
+}
+
+pub fn acquire_single_instance_or_focus_existing() -> Option<windows_sys::Win32::Foundation::HANDLE>
+{
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -41,6 +55,7 @@ fn acquire_single_instance_or_focus_existing() -> Option<windows_sys::Win32::Fou
             windows_sys::Win32::Foundation::CloseHandle(handle);
             return None;
         }
+        INSTANCE_MUTEX_RAW.store(handle as isize, Ordering::SeqCst);
         Some(handle)
     }
 }
@@ -124,6 +139,7 @@ pub fn run() {
             commands::emergency_restore,
             commands::get_service_status,
             commands::start_bandwidthx_service,
+            commands::relaunch_elevated,
             commands::get_analytics,
             commands::export_analytics_csv,
             commands::get_settings,
@@ -214,7 +230,9 @@ pub fn run() {
                     if !batch.is_empty() {
                         let _ = state.db.log_analytics_batch(&batch);
                     }
-                    state.service.emergency_restore();
+                    if bandwidthx_common::HardenedWfpEngine::is_admin() {
+                        state.service.emergency_restore();
+                    }
                 }
             }
         });
