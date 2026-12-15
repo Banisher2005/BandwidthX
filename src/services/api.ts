@@ -96,6 +96,7 @@ export const api = {
   emergencyRestore: () => invokeBackend<boolean>('emergency_restore'),
   getServiceStatus: () => invokeBackend<ServiceStatus>('get_service_status'),
   startBandwidthXService: () => invokeBackend<boolean>('start_bandwidthx_service'),
+  repairBandwidthXService: () => invokeBackend<boolean>('repair_bandwidthx_service'),
   relaunchElevated: () => invokeBackend<boolean>('relaunch_elevated'),
   getAnalytics: (range: string) => invokeBackend<AnalyticsRecord[]>('get_analytics', { range }),
   exportAnalyticsCsv: (range: string) => invokeBackend<string>('export_analytics_csv', { range }),
@@ -115,7 +116,7 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       exclusive_state: getFallbackData<ExclusiveModeState>('get_exclusive_mode_state'),
       service_status: getFallbackData<ServiceStatus>('get_service_status'),
       rules: [],
-      telemetry_source: 'estats',
+      telemetry_source: 'etw',
     } as unknown as T;
   }
   if (cmd === 'set_telemetry_subscription' || cmd === 'save_settings' || cmd === 'set_app_theme') {
@@ -243,6 +244,26 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
         active_tcp_connections: 0,
         active_udp_endpoints: 2,
       },
+      {
+        pid: 9312,
+        name: 'OneDrive.exe',
+        exe_path: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe',
+        display_name: 'Microsoft OneDrive',
+        publisher: 'Microsoft Corporation',
+        signature_status: 'microsoft',
+        hosted_services: [],
+        is_protected: false,
+        download_bytes_sec: 0,
+        upload_bytes_sec: 0,
+        total_download_bytes: 19400000,
+        total_upload_bytes: 62500000,
+        connection_count: 0,
+        is_exclusive_target: false,
+        is_blocked: true,
+        has_rules: true,
+        active_tcp_connections: 0,
+        active_udp_endpoints: 0,
+      },
     ] as unknown as T;
   }
   if (cmd === 'get_exclusive_mode_state') {
@@ -266,13 +287,82 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       exclusive_mode_active: false,
       active_filter_count: 0,
       version: '3.0.0',
+      protocol_version: 2,
+      version_mismatch: false,
+      mismatch_reason: null,
     } as unknown as T;
   }
   if (cmd === 'get_rules') {
     return [] as unknown as T;
   }
   if (cmd === 'get_windows_services_list') {
-    return [] as unknown as T;
+    return [
+      {
+        service_name: 'BandwidthX',
+        display_name: 'BandwidthX Enforcement Service',
+        pid: 5356,
+        exe_path: 'C:\\Program Files\\BandwidthX\\resources\\bandwidthx-service.exe',
+        status: 'Running',
+        startup_type: 'Automatic',
+        description: 'ETW network telemetry & dynamic WFP enforcement service.',
+        classification: 'Protected',
+        can_stop: false,
+        can_start: false,
+        can_restart: false,
+      },
+      {
+        service_name: 'BFE',
+        display_name: 'Base Filtering Engine',
+        pid: 1732,
+        exe_path: 'C:\\Windows\\System32\\svchost.exe',
+        status: 'Running',
+        startup_type: 'Automatic',
+        description: 'Core Windows Filtering Platform policy engine.',
+        classification: 'Protected',
+        can_stop: false,
+        can_start: false,
+        can_restart: false,
+      },
+      {
+        service_name: 'Dnscache',
+        display_name: 'DNS Client',
+        pid: 2040,
+        exe_path: 'C:\\Windows\\System32\\svchost.exe',
+        status: 'Running',
+        startup_type: 'Automatic',
+        description: 'Caches DNS names and registers full computer name.',
+        classification: 'Protected',
+        can_stop: false,
+        can_start: false,
+        can_restart: false,
+      },
+      {
+        service_name: 'Spooler',
+        display_name: 'Print Spooler',
+        pid: 5100,
+        exe_path: 'C:\\Windows\\System32\\spoolsv.exe',
+        status: 'Running',
+        startup_type: 'Automatic',
+        description: 'This service spools print jobs and handles printer interaction.',
+        classification: 'System',
+        can_stop: true,
+        can_start: false,
+        can_restart: true,
+      },
+      {
+        service_name: 'Steam Client Service',
+        display_name: 'Steam Client Service',
+        pid: null,
+        exe_path: 'C:\\Program Files (x86)\\Common Files\\Steam\\SteamService.exe',
+        status: 'Stopped',
+        startup_type: 'Manual',
+        description: 'Monitors and updates Steam client content.',
+        classification: 'User',
+        can_stop: false,
+        can_start: true,
+        can_restart: false,
+      },
+    ] as unknown as T;
   }
   if (cmd === 'get_speed_test_progress' || cmd === 'start_speed_test') {
     return {
@@ -290,7 +380,7 @@ function getFallbackData<T>(cmd: string, _args?: Record<string, unknown>): T {
       timestamp: new Date().toISOString(),
     } as unknown as T;
   }
-  if (cmd === 'terminate_process' || cmd === 'stop_windows_service' || cmd === 'start_windows_service' || cmd === 'restart_windows_service' || cmd === 'start_bandwidthx_service' || cmd === 'relaunch_elevated') {
+  if (cmd === 'terminate_process' || cmd === 'stop_windows_service' || cmd === 'start_windows_service' || cmd === 'restart_windows_service' || cmd === 'start_bandwidthx_service' || cmd === 'repair_bandwidthx_service' || cmd === 'relaunch_elevated') {
     return true as unknown as T;
   }
   if (cmd === 'get_settings') {

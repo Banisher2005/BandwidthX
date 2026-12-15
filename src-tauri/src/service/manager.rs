@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, EnumServicesStatusExW, OpenSCManagerW, OpenServiceW,
-    QueryServiceConfigW, StartServiceW, ENUM_SERVICE_STATUS_PROCESSW, QUERY_SERVICE_CONFIGW,
-    SC_ENUM_PROCESS_INFO, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_CONTROL_STOP,
-    SERVICE_PAUSED, SERVICE_QUERY_CONFIG, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING,
-    SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    QueryServiceConfigW, QueryServiceStatusEx, StartServiceW, ENUM_SERVICE_STATUS_PROCESSW,
+    QUERY_SERVICE_CONFIGW, SC_ENUM_PROCESS_INFO, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE,
+    SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP, SERVICE_PAUSED, SERVICE_QUERY_CONFIG,
+    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATE_ALL,
+    SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
     SERVICE_WIN32,
 };
 
@@ -315,6 +316,79 @@ impl WindowsServiceManager {
         let _ = self.stop_service(service_name)?;
         std::thread::sleep(std::time::Duration::from_millis(500));
         self.start_service(service_name)
+    }
+
+    /// Queries Windows SCM (unprivileged read-only check) to determine whether the
+    /// `BandwidthX` service is currently in the `SERVICE_RUNNING` state.
+    pub fn query_bandwidthx_service_running() -> bool {
+        let service_wide: Vec<u16> = "BandwidthX\0".encode_utf16().collect();
+        unsafe {
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
+            if scm.is_null() {
+                return false;
+            }
+            let service = OpenServiceW(scm, service_wide.as_ptr(), SERVICE_QUERY_STATUS);
+            if service.is_null() {
+                CloseServiceHandle(scm);
+                return false;
+            }
+            let mut ssp: SERVICE_STATUS_PROCESS = std::mem::zeroed();
+            let mut needed = 0u32;
+            let res = QueryServiceStatusEx(
+                service,
+                SC_STATUS_PROCESS_INFO,
+                &mut ssp as *mut _ as *mut u8,
+                std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                &mut needed,
+            );
+            CloseServiceHandle(service);
+            CloseServiceHandle(scm);
+            res != 0 && ssp.dwCurrentState == SERVICE_RUNNING
+        }
+    }
+
+    /// Restarts or re-registers the bundled `resources/bandwidthx-service.exe` when an older
+    /// or mismatched BandwidthX Windows service binary is active.
+    pub fn repair_bandwidthx_service(&self) -> Result<bool, String> {
+        let bundled_service_exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| {
+                p.parent()
+                    .map(|dir| dir.join("resources").join("bandwidthx-service.exe"))
+            })
+            .filter(|p| p.exists());
+
+        let _ = self.stop_service("BandwidthX");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+
+        if let Some(svc_exe) = bundled_service_exe {
+            let _ = std::process::Command::new(&svc_exe)
+                .arg("--uninstall")
+                .output();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            let install_out = std::process::Command::new(&svc_exe)
+                .arg("--install")
+                .output()
+                .map_err(|e| format!("Failed to run service installer: {}", e))?;
+            if !install_out.status.success() {
+                let err_txt = String::from_utf8_lossy(&install_out.stderr);
+                return Err(format!(
+                    "Service re-registration failed: {}",
+                    err_txt.trim()
+                ));
+            }
+            let start_out = std::process::Command::new(&svc_exe)
+                .arg("--start")
+                .output()
+                .map_err(|e| format!("Failed to start repaired service: {}", e))?;
+            if start_out.status.success() {
+                return Ok(true);
+            }
+            let start_err = String::from_utf8_lossy(&start_out.stderr);
+            return Err(format!("Service failed to start: {}", start_err.trim()));
+        }
+
+        self.start_service("BandwidthX")
     }
 }
 

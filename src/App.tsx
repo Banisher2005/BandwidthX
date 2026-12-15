@@ -333,6 +333,16 @@ export function App() {
     }
   }, [refreshTelemetry, showNotification]);
 
+  const handleRepairService = useCallback(async () => {
+    try {
+      await api.repairBandwidthXService();
+      showNotification('BandwidthX Enforcement Service restarted and repaired.');
+      refreshTelemetry();
+    } catch (err: unknown) {
+      showNotification(`Could not repair service: ${getErrorMessage(err)}`);
+    }
+  }, [refreshTelemetry, showNotification]);
+
   const handleElevateSession = useCallback(async () => {
     try {
       await api.relaunchElevated();
@@ -374,7 +384,41 @@ export function App() {
         />
 
         <main className="flex-1 overflow-y-auto p-5 bg-background">
-          {!serviceStatus.is_running && (
+          {serviceStatus.version_mismatch && (
+            <div
+              role="alert"
+              className="mb-4 max-w-6xl mx-auto px-4 py-2.5 rounded-md bg-status-danger/10 border border-status-danger/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+            >
+              <div className="text-content-primary">
+                <span className="font-semibold text-status-danger">
+                  Service Version / IPC Mismatch:
+                </span>{' '}
+                <span className="text-content-secondary">
+                  {serviceStatus.mismatch_reason ||
+                    `Installed service (v${serviceStatus.version}) does not match the desktop app protocol.`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {!serviceStatus.is_elevated && (
+                  <button
+                    type="button"
+                    onClick={handleElevateSession}
+                    className="px-3 py-1.5 rounded-md bg-surface-tertiary hover:bg-accent hover:text-accent-fg border border-border-subtle text-content-primary font-semibold text-xs transition-colors"
+                  >
+                    Elevate Session
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRepairService}
+                  className="px-3 py-1.5 rounded-md bg-status-danger hover:opacity-90 text-white font-semibold text-xs"
+                >
+                  Restart / Repair Service
+                </button>
+              </div>
+            </div>
+          )}
+          {!serviceStatus.is_running && !serviceStatus.version_mismatch && (
             <div
               role="alert"
               className="mb-4 max-w-6xl mx-auto px-4 py-2.5 rounded-md bg-status-warning/10 border border-status-warning/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"

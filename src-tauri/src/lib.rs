@@ -139,6 +139,7 @@ pub fn run() {
             commands::emergency_restore,
             commands::get_service_status,
             commands::start_bandwidthx_service,
+            commands::repair_bandwidthx_service,
             commands::relaunch_elevated,
             commands::get_analytics,
             commands::export_analytics_csv,

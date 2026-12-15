@@ -142,6 +142,9 @@ export interface ServiceStatus {
   exclusive_mode_active: boolean;
   active_filter_count: number;
   version: string;
+  protocol_version?: number;
+  version_mismatch?: boolean;
+  mismatch_reason?: string | null;
 }
 
 export interface TrafficHistoryPoint {

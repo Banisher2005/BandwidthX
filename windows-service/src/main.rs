@@ -44,7 +44,8 @@ const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
 use bandwidthx_common::{
-    IpcRequest, IpcResponse, ServiceStatus, BANDWIDTHX_IPC_PIPE_NAME, BANDWIDTHX_READONLY_PIPE_NAME,
+    IpcRequest, IpcResponse, ServiceStatus, BANDWIDTHX_ADMIN_PIPE_SDDL, BANDWIDTHX_IPC_PIPE_NAME,
+    BANDWIDTHX_READONLY_PIPE_NAME, BANDWIDTHX_READONLY_PIPE_SDDL, EXPECTED_IPC_PROTOCOL_VERSION,
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -277,12 +278,12 @@ fn create_security_attributes_from_sddl(sddl: &str) -> Option<(SECURITY_ATTRIBUT
 
 /// Restricts control pipe access strictly to Builtin Administrators (BA) and LocalSystem (SY).
 fn create_admin_security_attributes() -> Option<(SECURITY_ATTRIBUTES, *mut c_void)> {
-    create_security_attributes_from_sddl("D:(A;;GA;;;BA)(A;;GA;;;SY)")
+    create_security_attributes_from_sddl(BANDWIDTHX_ADMIN_PIPE_SDDL)
 }
 
 /// Restricts read-only telemetry pipe to Authenticated Users (GR/GW for RPC framing), BA, and SY.
 fn create_readonly_security_attributes() -> Option<(SECURITY_ATTRIBUTES, *mut c_void)> {
-    create_security_attributes_from_sddl("D:(A;;GRGW;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)")
+    create_security_attributes_from_sddl(BANDWIDTHX_READONLY_PIPE_SDDL)
 }
 
 /// Inspects the effective DACL returned by GetKernelObjectSecurity,
@@ -801,6 +802,9 @@ fn dispatch_readonly_request(
                 exclusive_mode_active: exclusive,
                 active_filter_count: count,
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                protocol_version: EXPECTED_IPC_PROTOCOL_VERSION,
+                version_mismatch: false,
+                mismatch_reason: None,
             }))
         }
         IpcRequest::GetProcessTelemetry => {
@@ -1474,7 +1478,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return run_console_mode();
             }
             "--version" => {
-                println!("BandwidthX Privileged Network Service v2.3.0");
+                println!(
+                    "BandwidthX Privileged Network Service v{}",
+                    env!("CARGO_PKG_VERSION")
+                );
                 return Ok(());
             }
             "--help" => {
@@ -1532,18 +1539,58 @@ mod tests {
     use super::*;
     use bandwidthx_common::{Direction, NetworkRule, RuleType};
 
+    /// Exhaustive compile-time guard ensuring every `IpcRequest` variant is explicitly
+    /// categorized as read-only or restricted.
+    fn is_readonly_variant(req: &IpcRequest) -> bool {
+        match req {
+            IpcRequest::Ping
+            | IpcRequest::GetStatus
+            | IpcRequest::GetExclusiveState
+            | IpcRequest::GetProcessTelemetry => true,
+            IpcRequest::EnableExclusiveMode { .. }
+            | IpcRequest::DisableExclusiveMode
+            | IpcRequest::ApplyRule { .. }
+            | IpcRequest::RemoveRule { .. }
+            | IpcRequest::EmergencyRestore
+            | IpcRequest::GetActiveFilters => false,
+        }
+    }
+
     #[test]
     fn test_readonly_pipe_permits_queries_and_rejects_mutations_with_403() {
+        assert_eq!(
+            BANDWIDTHX_READONLY_PIPE_SDDL,
+            "D:(A;;GRGW;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)"
+        );
+        let (sa, p_sd) = create_readonly_security_attributes().expect("Valid read-only pipe SDDL");
+        assert!(!sa.lpSecurityDescriptor.is_null());
+        unsafe {
+            LocalFree(p_sd);
+        }
+
         let engine = HardenedWfpEngine::new();
 
         // Read-only queries succeed cleanly
+        let allowed = [
+            IpcRequest::Ping,
+            IpcRequest::GetStatus,
+            IpcRequest::GetExclusiveState,
+            IpcRequest::GetProcessTelemetry,
+        ];
+        for req in &allowed {
+            assert!(is_readonly_variant(req));
+        }
         assert!(matches!(
             handle_readonly_pipe_request(&IpcRequest::Ping, &engine, None),
             IpcResponse::Pong
         ));
         assert!(matches!(
             handle_readonly_pipe_request(&IpcRequest::GetStatus, &engine, None),
-            IpcResponse::Status(_)
+            IpcResponse::Status(ServiceStatus {
+                protocol_version: EXPECTED_IPC_PROTOCOL_VERSION,
+                version_mismatch: false,
+                ..
+            })
         ));
         assert!(matches!(
             handle_readonly_pipe_request(&IpcRequest::GetExclusiveState, &engine, None),
@@ -1554,7 +1601,7 @@ mod tests {
             IpcResponse::ProcessTelemetry { .. }
         ));
 
-        // Every mutating operation MUST be rejected with 403
+        // Every mutating and non-allowlisted operation MUST be rejected with 403
         let sample_rule = NetworkRule {
             id: "r1".to_string(),
             app_name: "app".to_string(),
@@ -1567,7 +1614,7 @@ mod tests {
             updated_at: String::new(),
         };
 
-        let mutating = vec![
+        let rejected = vec![
             IpcRequest::EnableExclusiveMode {
                 target_pid: 1234,
                 target_creation_time: 100,
@@ -1582,14 +1629,16 @@ mod tests {
                 executable_path: r"C:\app.exe".to_string(),
             },
             IpcRequest::EmergencyRestore,
+            IpcRequest::GetActiveFilters,
         ];
 
-        for req in mutating {
+        for req in rejected {
+            assert!(!is_readonly_variant(&req));
             match handle_readonly_pipe_request(&req, &engine, None) {
                 IpcResponse::Error { code, .. } => assert_eq!(code, 403),
                 other => panic!(
-                    "Expected 403 Forbidden for mutating request, got {:?}",
-                    other
+                    "Expected 403 Forbidden for restricted request {:?}, got {:?}",
+                    req, other
                 ),
             }
         }

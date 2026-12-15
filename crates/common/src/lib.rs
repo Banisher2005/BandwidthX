@@ -19,6 +19,16 @@ pub const BANDWIDTHX_IPC_PIPE_NAME: &str = r"\\.\pipe\BandwidthX_IPC";
 /// accessible to unprivileged desktop sessions without elevation.
 pub const BANDWIDTHX_READONLY_PIPE_NAME: &str = r"\\.\pipe\BandwidthX_Telemetry_RO";
 
+/// SDDL string for the elevated control pipe (`BUILTIN\Administrators` + `LocalSystem` only)
+pub const BANDWIDTHX_ADMIN_PIPE_SDDL: &str = "D:(A;;GA;;;BA)(A;;GA;;;SY)";
+
+/// SDDL string for the unprivileged read-only telemetry pipe (`Authenticated Users` GR/GW + BA + SY)
+pub const BANDWIDTHX_READONLY_PIPE_SDDL: &str = "D:(A;;GRGW;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)";
+
+/// IPC protocol version expected by the desktop client and current service binary.
+/// Services built before the ETW + Read-Only Pipe overhaul omit this field (deserializing as 0).
+pub const EXPECTED_IPC_PROTOCOL_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleType {
@@ -179,6 +189,12 @@ pub struct ServiceStatus {
     pub exclusive_mode_active: bool,
     pub active_filter_count: u32,
     pub version: String,
+    #[serde(default)]
+    pub protocol_version: u32,
+    #[serde(default)]
+    pub version_mismatch: bool,
+    #[serde(default)]
+    pub mismatch_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

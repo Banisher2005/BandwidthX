@@ -1,14 +1,16 @@
 ; BandwidthX NSIS hooks.
-; The desktop IPC client is restricted to Administrators and LocalSystem,
-; so the desktop app requests elevation and the installer is per-machine.
+; Per-machine installer registering the LocalSystem BandwidthX Enforcement Service.
+; Desktop UI runs asInvoker by default and upgrades control operations via UAC on demand.
 
 !macro NSIS_HOOK_PREINSTALL
-  ; Remove an older BandwidthX service registration (including developer installs)
-  ; before replacing the service executable.
+  ; Gracefully stop and remove any existing BandwidthX service registration (including upgrades
+  ; from older versions) and ensure the service executable lock is released before extraction.
   ExecWait '"$SYSDIR\sc.exe" stop BandwidthX' $0
-  Sleep 1200
+  Sleep 2500
   ExecWait '"$SYSDIR\sc.exe" delete BandwidthX' $0
-  Sleep 1200
+  Sleep 1500
+  ExecWait '"$SYSDIR\taskkill.exe" /F /IM bandwidthx-service.exe' $0
+  Sleep 500
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL

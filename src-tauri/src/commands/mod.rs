@@ -308,6 +308,12 @@ pub fn start_bandwidthx_service(state: State<'_, AppState>) -> Result<bool, Stri
 }
 
 #[tauri::command]
+pub fn repair_bandwidthx_service(state: State<'_, AppState>) -> Result<bool, String> {
+    require_admin_privileges("restart or repair the BandwidthX Service")?;
+    state.windows_services.repair_bandwidthx_service()
+}
+
+#[tauri::command]
 pub fn relaunch_elevated(app: tauri::AppHandle) -> Result<bool, String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;

@@ -1,8 +1,9 @@
+use crate::service::WindowsServiceManager;
 use bandwidthx_common::ipc::{decode_frame, encode_frame};
 use bandwidthx_common::wfp::HardenedWfpEngine;
 use bandwidthx_common::{
     ExclusiveModeState, IpcRequest, IpcResponse, PidByteCounter, ServiceStatus,
-    BANDWIDTHX_IPC_PIPE_NAME, BANDWIDTHX_READONLY_PIPE_NAME,
+    BANDWIDTHX_IPC_PIPE_NAME, BANDWIDTHX_READONLY_PIPE_NAME, EXPECTED_IPC_PROTOCOL_VERSION,
 };
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -96,6 +97,28 @@ impl ServiceClient {
         }
     }
 
+    /// Evaluates version and IPC protocol compatibility between desktop UI and service.
+    pub fn classify_service_compatibility(
+        mut status: ServiceStatus,
+        is_elevated: bool,
+    ) -> ServiceStatus {
+        status.is_elevated = is_elevated;
+        let expected_version = env!("CARGO_PKG_VERSION");
+        if status.protocol_version != EXPECTED_IPC_PROTOCOL_VERSION
+            || status.version != expected_version
+        {
+            status.version_mismatch = true;
+            status.mismatch_reason = Some(format!(
+                "Incompatible BandwidthX Service running (service v{} / IPC v{}, expected v{} / IPC v{}). Restart or repair the service.",
+                status.version, status.protocol_version, expected_version, EXPECTED_IPC_PROTOCOL_VERSION
+            ));
+        } else {
+            status.version_mismatch = false;
+            status.mismatch_reason = None;
+        }
+        status
+    }
+
     /// Queries authoritative service status directly from the running service
     pub fn get_service_status(&self) -> ServiceStatus {
         let is_elevated = HardenedWfpEngine::is_admin();
@@ -112,9 +135,42 @@ impl ServiceClient {
                 })
             });
 
-            if let Ok(Ok(IpcResponse::Status(mut status))) = res {
-                status.is_elevated = is_elevated;
-                return status;
+            if let Ok(Ok(IpcResponse::Status(status))) = res {
+                return Self::classify_service_compatibility(status, is_elevated);
+            }
+
+            // Read-only telemetry pipe failed: check whether an older service without
+            // BandwidthX_Telemetry_RO is still active in Windows SCM.
+            if WindowsServiceManager::query_bandwidthx_service_running() {
+                if is_elevated {
+                    let admin_res = tokio::task::block_in_place(|| {
+                        handle.block_on(async {
+                            tokio::time::timeout(
+                                Duration::from_millis(400),
+                                self.send_ipc_request(&IpcRequest::GetStatus),
+                            )
+                            .await
+                        })
+                    });
+                    if let Ok(Ok(IpcResponse::Status(legacy_status))) = admin_res {
+                        return Self::classify_service_compatibility(legacy_status, is_elevated);
+                    }
+                }
+
+                return ServiceStatus {
+                    is_running: true,
+                    is_elevated,
+                    is_service_connected: false,
+                    exclusive_mode_active: false,
+                    active_filter_count: 0,
+                    version: "legacy".to_string(),
+                    protocol_version: 0,
+                    version_mismatch: true,
+                    mismatch_reason: Some(format!(
+                        "An older BandwidthX Service is running without v{} read-only telemetry / ETW support. Restart or repair the service to upgrade.",
+                        env!("CARGO_PKG_VERSION")
+                    )),
+                };
             }
         }
 
@@ -126,6 +182,9 @@ impl ServiceClient {
             exclusive_mode_active: false,
             active_filter_count: 0,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            protocol_version: EXPECTED_IPC_PROTOCOL_VERSION,
+            version_mismatch: false,
+            mismatch_reason: None,
         }
     }
 
@@ -287,5 +346,49 @@ impl ServiceClient {
             });
         }
         self.failsafe_engine.emergency_restore();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_classify_service_compatibility_detects_old_version_and_protocol() {
+        let old_svc = ServiceStatus {
+            is_running: true,
+            is_elevated: true,
+            is_service_connected: true,
+            exclusive_mode_active: false,
+            active_filter_count: 0,
+            version: "2.3.0".to_string(),
+            protocol_version: 0,
+            version_mismatch: false,
+            mismatch_reason: None,
+        };
+        let checked = ServiceClient::classify_service_compatibility(old_svc, false);
+        assert!(!checked.is_elevated);
+        assert!(checked.version_mismatch);
+        assert!(checked
+            .mismatch_reason
+            .as_deref()
+            .unwrap()
+            .contains("v2.3.0"));
+
+        let current_svc = ServiceStatus {
+            is_running: true,
+            is_elevated: true,
+            is_service_connected: true,
+            exclusive_mode_active: false,
+            active_filter_count: 0,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            protocol_version: EXPECTED_IPC_PROTOCOL_VERSION,
+            version_mismatch: false,
+            mismatch_reason: None,
+        };
+        let checked_ok = ServiceClient::classify_service_compatibility(current_svc, true);
+        assert!(checked_ok.is_elevated);
+        assert!(!checked_ok.version_mismatch);
+        assert!(checked_ok.mismatch_reason.is_none());
     }
 }
