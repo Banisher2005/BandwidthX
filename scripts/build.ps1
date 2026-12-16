@@ -13,9 +13,9 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-# 2. Build Tauri Desktop Application
+# 2. Build Tauri Desktop Application (with embedded production frontend via custom-protocol)
 Write-Host "`n[2/3] Building Tauri 2 App..." -ForegroundColor Yellow
-cargo build --release -p bandwidthx-app
+npx tauri build --no-bundle
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Tauri App build failed"
     exit 1
