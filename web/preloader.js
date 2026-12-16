@@ -13,7 +13,7 @@
     iconImg.addEventListener('error', () => {
       if (!iconImg.dataset.fallbackApplied) {
         iconImg.dataset.fallbackApplied = '1';
-        iconImg.src = '/assets/bandwidthx-icon.svg';
+        iconImg.src = './assets/bandwidthx-icon.svg';
       }
     });
   }

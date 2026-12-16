@@ -20,7 +20,7 @@
       property="og:description"
       content="Native Windows Filtering Platform (WFP) bandwidth control, ETW per-app telemetry, live latency diagnostics, and one-click Exclusive Focus Mode."
     />
-    <meta property="og:image" content="/assets/bandwidthx-icon.png" />
+    <meta property="og:image" content="./assets/bandwidthx-icon.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="BandwidthX for Windows" />
     <meta
@@ -28,8 +28,8 @@
       content="Real-time per-app bandwidth telemetry, live net checker, and WFP Exclusive Mode for Windows 10 &amp; 11."
     />
 
-    <link rel="icon" type="image/png" href="/assets/bandwidthx-icon.png" />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="./assets/bandwidthx-icon.png" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -37,7 +37,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <!-- Top 2px Crimson Scroll-Progress Hairline -->
@@ -86,7 +86,7 @@
           <div class="preloader-brand">
             <img
               id="preloader-icon-img"
-              src="/assets/bandwidthx-icon.png"
+              src="./assets/bandwidthx-icon.png"
               alt=""
               class="preloader-icon"
               width="34"
@@ -116,7 +116,7 @@
     <header class="site-header" data-topbar>
       <div class="nav-pill-shell">
         <a href="#overview" class="brand-lockup" aria-label="BandwidthX home">
-          <img src="/assets/bandwidthx-icon.png" alt="" class="brand-icon" width="26" height="26" data-brand-img />
+          <img src="./assets/bandwidthx-icon.png" alt="" class="brand-icon" width="26" height="26" data-brand-img />
           <span class="brand-word">BandwidthX</span>
           <span class="version-pill mono" data-release-tag>v3.1.0</span>
         </a>
@@ -180,7 +180,7 @@
             data-magnetic
           >
             <span>Download</span>
-            <span class="mono" data-release-tag>v1.0.0</span>
+            <span class="mono" data-release-tag>v3.1.0</span>
           </a>
 
           <button
@@ -334,6 +334,17 @@
               >
                 Exclusive Mode
               </button>
+              <button
+                type="button"
+                role="tab"
+                id="ws-tab-analytics"
+                class="showcase-tab"
+                aria-selected="false"
+                aria-controls="stage-viewport"
+                data-workspace="analytics"
+              >
+                Analytics
+              </button>
             </div>
 
             <button
@@ -384,7 +395,7 @@
                     <div class="bx-topbar">
                       <div class="bx-brand-group">
                         <img
-                          src="/assets/bandwidthx-icon.png"
+                          src="./assets/bandwidthx-icon.png"
                           alt=""
                           width="22"
                           height="22"
@@ -455,6 +466,23 @@
                           </svg>
                           <span>Exclusive</span>
                         </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          class="bx-nav-btn"
+                          aria-selected="false"
+                          data-bx-tab="analytics"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path
+                              d="M2.6 13.2V8.4M6.2 13.2V5.2M9.8 13.2V7.1M13.4 13.2V3.2"
+                              stroke="currentColor"
+                              stroke-width="1.6"
+                              stroke-linecap="round"
+                            />
+                          </svg>
+                          <span>Analytics</span>
+                        </button>
                       </div>
 
                       <div class="bx-topbar-actions">
@@ -508,7 +536,7 @@
                               <span class="bx-swatch bx-swatch-crimson" aria-hidden="true"></span>
                             </div>
                             <div class="bx-kpi-val mono" data-kpi-down>118.4 Mbps</div>
-                            <div class="bx-kpi-sub mono" data-kpi-down-sub>Peak 164.2 Mbps · Realtek 2.5GbE</div>
+                            <div class="bx-kpi-sub mono" data-kpi-down-sub>Peak 164.2 Mbps · Intel I225-V 2.5GbE</div>
                           </div>
 
                           <div class="bx-kpi-card">
@@ -543,11 +571,46 @@
                         <div class="bx-monitor-grid">
                           <!-- Live Scrolling Waveform Card -->
                           <div class="bx-panel bx-chart-panel" data-spotlight="monitor">
-                            <div class="bx-panel-head">
+                            <div class="bx-panel-head bx-chart-head">
                               <div class="bx-panel-title-wrap">
                                 <h3 class="bx-panel-title">Live Interface Throughput</h3>
                                 <span class="bx-panel-meta mono" data-chart-meta>ETW 10 Hz · 60 s rolling window</span>
                               </div>
+
+                              <div class="bx-chart-controls">
+                                <div class="bx-window-seg" role="group" aria-label="Chart history window">
+                                  <button type="button" class="bx-win-btn mono" data-chart-window="30" aria-pressed="false">30s</button>
+                                  <button type="button" class="bx-win-btn mono is-active" data-chart-window="60" aria-pressed="true">60s</button>
+                                </div>
+                                <button type="button" class="bx-mini-btn" data-chart-pause aria-pressed="false">
+                                  <svg class="bx-icon-pause" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <rect x="3.5" y="2.8" width="3.2" height="10.4" rx="1" fill="currentColor" />
+                                    <rect x="9.3" y="2.8" width="3.2" height="10.4" rx="1" fill="currentColor" />
+                                  </svg>
+                                  <svg class="bx-icon-play" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <path d="M4.2 3L12.6 8L4.2 13V3Z" fill="currentColor" />
+                                  </svg>
+                                  <span data-chart-pause-label>Pause</span>
+                                </button>
+                                <button type="button" class="bx-mini-btn bx-btn-burst" data-chart-burst title="Inject a live +200 Mbps download burst">
+                                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <path d="M9.1 1.8L3.4 9.1H7.8L6.9 14.2L12.6 6.9H8.2L9.1 1.8Z" fill="currentColor" />
+                                  </svg>
+                                  <span>+200 Mbps</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <div class="bx-chart-subbar">
+                              <div class="bx-adapter-wrap">
+                                <span class="bx-adapter-label mono">NIC</span>
+                                <select class="bx-select mono" data-adapter-select aria-label="Network adapter">
+                                  <option value="i225v" selected>Intel I225-V 2.5GbE</option>
+                                  <option value="wifi6e">Wi-Fi 6E AX211</option>
+                                  <option value="fiber10g">10GbE Fiber</option>
+                                </select>
+                              </div>
+
                               <div class="bx-legend mono">
                                 <span class="bx-legend-item">
                                   <span class="bx-legend-dot bx-dot-crimson" aria-hidden="true"></span>
@@ -557,6 +620,7 @@
                                   <span class="bx-legend-dot bx-dot-amber" aria-hidden="true"></span>
                                   <span>Up</span>
                                 </span>
+                                <span class="bx-hover-hint" data-chart-hover-hint>Hover to inspect</span>
                               </div>
                             </div>
 
@@ -571,7 +635,7 @@
                             </div>
 
                             <div class="bx-chart-foot mono">
-                              <span>Adapter: <strong>Realtek PCIe 2.5GbE</strong></span>
+                              <span>Link: <strong data-adapter-headroom>2.5 Gbps · Full Duplex</strong></span>
                               <span>Session: <strong data-session-total>14.82 GB</strong></span>
                               <span data-chart-state-note>All processes monitored</span>
                             </div>
@@ -581,23 +645,30 @@
                           <div class="bx-side-stack">
                             <!-- Live Net Checker Card -->
                             <div class="bx-panel bx-net-panel" data-spotlight="net-checker">
-                              <div class="bx-panel-head">
+                              <div class="bx-panel-head bx-panel-head-tight">
                                 <div class="bx-panel-title-wrap">
                                   <h3 class="bx-panel-title">Net Checker</h3>
                                   <span class="bx-health-pill mono" data-net-health>Healthy</span>
                                 </div>
-                                <button type="button" class="bx-mini-btn" data-net-ping-btn>
-                                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                    <path
-                                      d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.5V5.2H10.5"
-                                      stroke="currentColor"
-                                      stroke-width="1.45"
-                                      stroke-linecap="round"
-                                      stroke-linejoin="round"
-                                    />
-                                  </svg>
-                                  <span>Probe</span>
-                                </button>
+                                <div class="bx-inline-ctrls">
+                                  <select class="bx-select bx-select-sm mono" data-net-target-select aria-label="Ping target server">
+                                    <option value="1.1.1.1" selected>1.1.1.1 Cloudflare</option>
+                                    <option value="8.8.8.8">8.8.8.8 Google</option>
+                                    <option value="9.9.9.9">9.9.9.9 Quad9</option>
+                                  </select>
+                                  <button type="button" class="bx-mini-btn bx-probe-btn" data-net-ping-btn>
+                                    <svg class="bx-probe-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path
+                                        d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.5V5.2H10.5"
+                                        stroke="currentColor"
+                                        stroke-width="1.45"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                      />
+                                    </svg>
+                                    <span data-net-probe-label>Probe Now</span>
+                                  </button>
+                                </div>
                               </div>
 
                               <dl class="bx-net-metrics mono">
@@ -614,7 +685,7 @@
                                   <dd data-net-loss>0.0%</dd>
                                 </div>
                                 <div class="bx-net-cell">
-                                  <dt>DNS 1.1.1.1</dt>
+                                  <dt data-net-dns-label>DNS 1.1.1.1</dt>
                                   <dd data-net-dns>4.8 ms</dd>
                                 </div>
                               </dl>
@@ -622,17 +693,27 @@
 
                             <!-- Interactive Radial Speed Test Card -->
                             <div class="bx-panel bx-speed-panel" data-spotlight="net-checker">
-                              <div class="bx-panel-head">
+                              <div class="bx-panel-head bx-panel-head-tight">
                                 <div class="bx-panel-title-wrap">
                                   <h3 class="bx-panel-title">Speed Test</h3>
                                   <span class="bx-panel-meta mono" data-speed-phase>Ready · Multi-Stream</span>
                                 </div>
-                                <button type="button" class="bx-btn-crimson" data-run-speed-test>
-                                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                    <path d="M4.5 3L12.5 8L4.5 13V3Z" fill="currentColor" />
-                                  </svg>
-                                  <span data-speed-btn-label>Run Speed Test</span>
-                                </button>
+                                <div class="bx-inline-ctrls">
+                                  <select class="bx-select bx-select-sm mono" data-speed-server-select aria-label="Speed test server">
+                                    <option value="cloudflare" selected>Cloudflare Edge</option>
+                                    <option value="fastly">Fastly CDN</option>
+                                    <option value="local">Custom Local</option>
+                                  </select>
+                                  <button type="button" class="bx-btn-crimson" data-run-speed-test aria-pressed="false">
+                                    <svg class="bx-speed-icon-run" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path d="M4.5 3L12.5 8L4.5 13V3Z" fill="currentColor" />
+                                    </svg>
+                                    <svg class="bx-speed-icon-stop" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <rect x="3.5" y="3.5" width="9" height="9" rx="1.4" fill="currentColor" />
+                                    </svg>
+                                    <span data-speed-btn-label>Run Test</span>
+                                  </button>
+                                </div>
                               </div>
 
                               <div class="bx-gauge-row">
@@ -688,6 +769,15 @@
                             </div>
                           </div>
                         </div>
+
+                        <!-- Quick Top Consumers Strip (1-Click Exclusive Focus) -->
+                        <div class="bx-consumers-strip" data-spotlight="monitor">
+                          <div class="bx-consumers-head">
+                            <span class="bx-consumers-title">Top Active Consumers</span>
+                            <span class="bx-panel-meta mono">Click Focus to dedicate full NIC bandwidth instantly</span>
+                          </div>
+                          <div class="bx-consumers-grid" data-top-consumers-list></div>
+                        </div>
                       </div>
 
                       <!-- ==================== VIEW 2: APPLICATIONS ==================== -->
@@ -697,231 +787,404 @@
                             <div class="bx-panel-title-wrap">
                               <h3 class="bx-panel-title">Active Windows Processes</h3>
                               <span class="bx-panel-meta mono" data-apps-summary>
-                                5 live processes · Click Focus to dedicate your connection
+                                5 live processes · Click any row for PID &amp; socket details
                               </span>
                             </div>
-                            <button type="button" class="bx-mini-btn" data-apps-unblock-all>
-                              Restore All
-                            </button>
+
+                            <div class="bx-apps-toolbar">
+                              <div class="bx-search-wrap">
+                                <svg class="bx-search-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                  <circle cx="7.2" cy="7.2" r="4.6" stroke="currentColor" stroke-width="1.45" />
+                                  <path d="M10.8 10.8L13.8 13.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                                </svg>
+                                <input
+                                  type="search"
+                                  class="bx-search-input mono"
+                                  data-apps-search
+                                  placeholder="Search apps or .exe..."
+                                  aria-label="Search running applications"
+                                />
+                              </div>
+                              <button type="button" class="bx-mini-btn bx-filter-toggle" data-apps-active-only aria-pressed="false">
+                                Active Only
+                              </button>
+                              <button type="button" class="bx-mini-btn" data-apps-unblock-all>
+                                Restore All
+                              </button>
+                            </div>
                           </div>
 
                           <div class="bx-apps-list" data-bx-apps-list role="list">
                             <!-- Valorant -->
                             <div class="bx-app-row" data-app-row="valorant" role="listitem">
-                              <div class="bx-app-identity">
-                                <span class="bx-app-icon bx-icon-valorant" aria-hidden="true">
-                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                                    <path d="M2.2 3.5L7.6 12.2H10.2L4.8 3.5H2.2ZM11.1 3.5L9.1 6.8L10.5 9.1L13.8 3.5H11.1Z" fill="currentColor" />
-                                  </svg>
-                                </span>
-                                <div class="bx-app-meta">
-                                  <div class="bx-app-name-line">
-                                    <strong class="bx-app-name">Valorant</strong>
-                                    <span class="bx-app-badge mono" data-app-badge="valorant">ACTIVE</span>
+                              <div class="bx-app-row-main" data-app-expand="valorant" role="button" tabindex="0" aria-expanded="false" aria-controls="app-details-valorant">
+                                <div class="bx-app-identity">
+                                  <span class="bx-app-icon bx-icon-valorant" aria-hidden="true">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                      <path d="M2.2 3.5L7.6 12.2H10.2L4.8 3.5H2.2ZM11.1 3.5L9.1 6.8L10.5 9.1L13.8 3.5H11.1Z" fill="currentColor" />
+                                    </svg>
+                                  </span>
+                                  <div class="bx-app-meta">
+                                    <div class="bx-app-name-line">
+                                      <strong class="bx-app-name">Valorant</strong>
+                                      <span class="bx-app-badge mono" data-app-badge="valorant">ACTIVE</span>
+                                    </div>
+                                    <span class="bx-app-path mono">VALORANT-Win64-Shipping.exe · PID 14820</span>
                                   </div>
-                                  <span class="bx-app-path mono">VALORANT-Win64-Shipping.exe · PID 14820</span>
+                                </div>
+
+                                <div class="bx-app-bar-col">
+                                  <div class="bx-app-bar-track" aria-hidden="true">
+                                    <div class="bx-app-bar-fill" data-app-bar="valorant"></div>
+                                  </div>
+                                  <div class="bx-app-rates mono">
+                                    <span class="text-crimson" data-app-down="valorant">14.2 Mbps</span>
+                                    <span class="text-amber" data-app-up="valorant">4.1 Mbps</span>
+                                  </div>
+                                </div>
+
+                                <div class="bx-app-actions">
+                                  <button type="button" class="bx-btn-focus" data-app-focus="valorant">Focus</button>
+                                  <button type="button" class="bx-btn-block" data-app-block="valorant" aria-pressed="false">Block</button>
+                                  <span class="bx-row-chevron" aria-hidden="true">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                                      <path d="M4.5 6.2L8 9.8L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                  </span>
                                 </div>
                               </div>
 
-                              <div class="bx-app-bar-col">
-                                <div class="bx-app-bar-track" aria-hidden="true">
-                                  <div class="bx-app-bar-fill" data-app-bar="valorant"></div>
+                              <div id="app-details-valorant" class="bx-app-details" data-app-details="valorant" hidden>
+                                <div class="bx-details-grid mono">
+                                  <div class="bx-detail-cell">
+                                    <span>PIDs</span>
+                                    <strong>14820, 14844 (Riot Client)</strong>
+                                  </div>
+                                  <div class="bx-detail-cell">
+                                    <span>Sockets</span>
+                                    <strong>TCP 4 · UDP 14 · Port 7000-7500</strong>
+                                  </div>
+                                  <div class="bx-detail-cell bx-detail-wide">
+                                    <span>Executable Path</span>
+                                    <strong>C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe</strong>
+                                  </div>
                                 </div>
-                                <div class="bx-app-rates mono">
-                                  <span class="text-crimson" data-app-down="valorant">14.2 Mbps</span>
-                                  <span class="text-amber" data-app-up="valorant">4.1 Mbps</span>
+                                <div class="bx-details-foot">
+                                  <span class="bx-auth-badge mono">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                      <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Authenticode Verified · Riot Games, Inc.</span>
+                                  </span>
+                                  <div class="bx-details-actions">
+                                    <button type="button" class="bx-btn-focus" data-app-focus="valorant">Focus</button>
+                                    <button type="button" class="bx-btn-block" data-app-block="valorant" aria-pressed="false">Block</button>
+                                  </div>
                                 </div>
-                              </div>
-
-                              <div class="bx-app-actions">
-                                <button type="button" class="bx-btn-focus" data-app-focus="valorant">Focus</button>
-                                <button
-                                  type="button"
-                                  class="bx-btn-block"
-                                  data-app-block="valorant"
-                                  aria-pressed="false"
-                                >
-                                  Block
-                                </button>
                               </div>
                             </div>
 
                             <!-- Google Chrome -->
                             <div class="bx-app-row" data-app-row="chrome" role="listitem">
-                              <div class="bx-app-identity">
-                                <span class="bx-app-icon bx-icon-chrome" aria-hidden="true">
-                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                                    <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" />
-                                    <circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4" />
-                                    <path d="M8 5.9H13.1M6.2 9L3.6 4.5M9.8 9L7.2 13.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-                                  </svg>
-                                </span>
-                                <div class="bx-app-meta">
-                                  <div class="bx-app-name-line">
-                                    <strong class="bx-app-name">Google Chrome</strong>
-                                    <span class="bx-app-badge mono" data-app-badge="chrome">ACTIVE</span>
+                              <div class="bx-app-row-main" data-app-expand="chrome" role="button" tabindex="0" aria-expanded="false" aria-controls="app-details-chrome">
+                                <div class="bx-app-identity">
+                                  <span class="bx-app-icon bx-icon-chrome" aria-hidden="true">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                      <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" />
+                                      <circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4" />
+                                      <path d="M8 5.9H13.1M6.2 9L3.6 4.5M9.8 9L7.2 13.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                                    </svg>
+                                  </span>
+                                  <div class="bx-app-meta">
+                                    <div class="bx-app-name-line">
+                                      <strong class="bx-app-name">Google Chrome</strong>
+                                      <span class="bx-app-badge mono" data-app-badge="chrome">ACTIVE</span>
+                                    </div>
+                                    <span class="bx-app-path mono">chrome.exe · 18 tabs · 4K stream</span>
                                   </div>
-                                  <span class="bx-app-path mono">chrome.exe · 18 tabs · 4K stream</span>
+                                </div>
+
+                                <div class="bx-app-bar-col">
+                                  <div class="bx-app-bar-track" aria-hidden="true">
+                                    <div class="bx-app-bar-fill" data-app-bar="chrome"></div>
+                                  </div>
+                                  <div class="bx-app-rates mono">
+                                    <span class="text-crimson" data-app-down="chrome">42.6 Mbps</span>
+                                    <span class="text-amber" data-app-up="chrome">3.4 Mbps</span>
+                                  </div>
+                                </div>
+
+                                <div class="bx-app-actions">
+                                  <button type="button" class="bx-btn-focus" data-app-focus="chrome">Focus</button>
+                                  <button type="button" class="bx-btn-block" data-app-block="chrome" aria-pressed="false">Block</button>
+                                  <span class="bx-row-chevron" aria-hidden="true">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                                      <path d="M4.5 6.2L8 9.8L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                  </span>
                                 </div>
                               </div>
 
-                              <div class="bx-app-bar-col">
-                                <div class="bx-app-bar-track" aria-hidden="true">
-                                  <div class="bx-app-bar-fill" data-app-bar="chrome"></div>
+                              <div id="app-details-chrome" class="bx-app-details" data-app-details="chrome" hidden>
+                                <div class="bx-details-grid mono">
+                                  <div class="bx-detail-cell">
+                                    <span>PIDs</span>
+                                    <strong>9412, 9504, 11208 (+15 workers)</strong>
+                                  </div>
+                                  <div class="bx-detail-cell">
+                                    <span>Sockets</span>
+                                    <strong>TCP 26 · UDP 9 (QUIC / HTTP3)</strong>
+                                  </div>
+                                  <div class="bx-detail-cell bx-detail-wide">
+                                    <span>Executable Path</span>
+                                    <strong>C:\Program Files\Google\Chrome\Application\chrome.exe</strong>
+                                  </div>
                                 </div>
-                                <div class="bx-app-rates mono">
-                                  <span class="text-crimson" data-app-down="chrome">42.6 Mbps</span>
-                                  <span class="text-amber" data-app-up="chrome">3.4 Mbps</span>
+                                <div class="bx-details-foot">
+                                  <span class="bx-auth-badge mono">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                      <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Authenticode Verified · Google LLC</span>
+                                  </span>
+                                  <div class="bx-details-actions">
+                                    <button type="button" class="bx-btn-focus" data-app-focus="chrome">Focus</button>
+                                    <button type="button" class="bx-btn-block" data-app-block="chrome" aria-pressed="false">Block</button>
+                                  </div>
                                 </div>
-                              </div>
-
-                              <div class="bx-app-actions">
-                                <button type="button" class="bx-btn-focus" data-app-focus="chrome">Focus</button>
-                                <button
-                                  type="button"
-                                  class="bx-btn-block"
-                                  data-app-block="chrome"
-                                  aria-pressed="false"
-                                >
-                                  Block
-                                </button>
                               </div>
                             </div>
 
                             <!-- Discord -->
                             <div class="bx-app-row" data-app-row="discord" role="listitem">
-                              <div class="bx-app-identity">
-                                <span class="bx-app-icon bx-icon-discord" aria-hidden="true">
-                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                                    <path
-                                      d="M3.2 4.6C4.6 3.7 6.2 3.4 8 3.4C9.8 3.4 11.4 3.7 12.8 4.6L13.7 10.6C12.3 11.7 10.7 12.3 9.4 12.5L8.8 11.3H7.2L6.6 12.5C5.3 12.3 3.7 11.7 2.3 10.6L3.2 4.6Z"
-                                      stroke="currentColor"
-                                      stroke-width="1.35"
-                                      stroke-linejoin="round"
-                                    />
-                                    <circle cx="6.1" cy="8.1" r="0.9" fill="currentColor" />
-                                    <circle cx="9.9" cy="8.1" r="0.9" fill="currentColor" />
-                                  </svg>
-                                </span>
-                                <div class="bx-app-meta">
-                                  <div class="bx-app-name-line">
-                                    <strong class="bx-app-name">Discord</strong>
-                                    <span class="bx-app-badge mono" data-app-badge="discord">ACTIVE</span>
+                              <div class="bx-app-row-main" data-app-expand="discord" role="button" tabindex="0" aria-expanded="false" aria-controls="app-details-discord">
+                                <div class="bx-app-identity">
+                                  <span class="bx-app-icon bx-icon-discord" aria-hidden="true">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                      <path
+                                        d="M3.2 4.6C4.6 3.7 6.2 3.4 8 3.4C9.8 3.4 11.4 3.7 12.8 4.6L13.7 10.6C12.3 11.7 10.7 12.3 9.4 12.5L8.8 11.3H7.2L6.6 12.5C5.3 12.3 3.7 11.7 2.3 10.6L3.2 4.6Z"
+                                        stroke="currentColor"
+                                        stroke-width="1.35"
+                                        stroke-linejoin="round"
+                                      />
+                                      <circle cx="6.1" cy="8.1" r="0.9" fill="currentColor" />
+                                      <circle cx="9.9" cy="8.1" r="0.9" fill="currentColor" />
+                                    </svg>
+                                  </span>
+                                  <div class="bx-app-meta">
+                                    <div class="bx-app-name-line">
+                                      <strong class="bx-app-name">Discord</strong>
+                                      <span class="bx-app-badge mono" data-app-badge="discord">ACTIVE</span>
+                                    </div>
+                                    <span class="bx-app-path mono">Discord.exe · Voice + Screen Share</span>
                                   </div>
-                                  <span class="bx-app-path mono">Discord.exe · Voice + Screen Share</span>
+                                </div>
+
+                                <div class="bx-app-bar-col">
+                                  <div class="bx-app-bar-track" aria-hidden="true">
+                                    <div class="bx-app-bar-fill" data-app-bar="discord"></div>
+                                  </div>
+                                  <div class="bx-app-rates mono">
+                                    <span class="text-crimson" data-app-down="discord">6.8 Mbps</span>
+                                    <span class="text-amber" data-app-up="discord">5.2 Mbps</span>
+                                  </div>
+                                </div>
+
+                                <div class="bx-app-actions">
+                                  <button type="button" class="bx-btn-focus" data-app-focus="discord">Focus</button>
+                                  <button type="button" class="bx-btn-block" data-app-block="discord" aria-pressed="false">Block</button>
+                                  <span class="bx-row-chevron" aria-hidden="true">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                                      <path d="M4.5 6.2L8 9.8L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                  </span>
                                 </div>
                               </div>
 
-                              <div class="bx-app-bar-col">
-                                <div class="bx-app-bar-track" aria-hidden="true">
-                                  <div class="bx-app-bar-fill" data-app-bar="discord"></div>
+                              <div id="app-details-discord" class="bx-app-details" data-app-details="discord" hidden>
+                                <div class="bx-details-grid mono">
+                                  <div class="bx-detail-cell">
+                                    <span>PIDs</span>
+                                    <strong>6184, 6290, 6412</strong>
+                                  </div>
+                                  <div class="bx-detail-cell">
+                                    <span>Sockets</span>
+                                    <strong>TCP 7 · UDP 4 (Opus Voice 50002)</strong>
+                                  </div>
+                                  <div class="bx-detail-cell bx-detail-wide">
+                                    <span>Executable Path</span>
+                                    <strong>C:\Users\Abhinav\AppData\Local\Discord\app-1.0.9168\Discord.exe</strong>
+                                  </div>
                                 </div>
-                                <div class="bx-app-rates mono">
-                                  <span class="text-crimson" data-app-down="discord">6.8 Mbps</span>
-                                  <span class="text-amber" data-app-up="discord">5.2 Mbps</span>
+                                <div class="bx-details-foot">
+                                  <span class="bx-auth-badge mono">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                      <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Authenticode Verified · Discord Inc.</span>
+                                  </span>
+                                  <div class="bx-details-actions">
+                                    <button type="button" class="bx-btn-focus" data-app-focus="discord">Focus</button>
+                                    <button type="button" class="bx-btn-block" data-app-block="discord" aria-pressed="false">Block</button>
+                                  </div>
                                 </div>
-                              </div>
-
-                              <div class="bx-app-actions">
-                                <button type="button" class="bx-btn-focus" data-app-focus="discord">Focus</button>
-                                <button
-                                  type="button"
-                                  class="bx-btn-block"
-                                  data-app-block="discord"
-                                  aria-pressed="false"
-                                >
-                                  Block
-                                </button>
                               </div>
                             </div>
 
                             <!-- Windows Update -->
                             <div class="bx-app-row" data-app-row="winupdate" role="listitem">
-                              <div class="bx-app-identity">
-                                <span class="bx-app-icon bx-icon-system" aria-hidden="true">
-                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                                    <rect x="2.2" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
-                                    <rect x="8.8" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
-                                    <rect x="2.2" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
-                                    <rect x="8.8" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
-                                  </svg>
-                                </span>
-                                <div class="bx-app-meta">
-                                  <div class="bx-app-name-line">
-                                    <strong class="bx-app-name">Windows Update</strong>
-                                    <span class="bx-app-badge mono" data-app-badge="winupdate">ACTIVE</span>
+                              <div class="bx-app-row-main" data-app-expand="winupdate" role="button" tabindex="0" aria-expanded="false" aria-controls="app-details-winupdate">
+                                <div class="bx-app-identity">
+                                  <span class="bx-app-icon bx-icon-system" aria-hidden="true">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                      <rect x="2.2" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                      <rect x="8.8" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                      <rect x="2.2" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                      <rect x="8.8" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                    </svg>
+                                  </span>
+                                  <div class="bx-app-meta">
+                                    <div class="bx-app-name-line">
+                                      <strong class="bx-app-name">Windows Update</strong>
+                                      <span class="bx-app-badge mono" data-app-badge="winupdate">ACTIVE</span>
+                                    </div>
+                                    <span class="bx-app-path mono">svchost.exe (DoSvc) · Background patch</span>
                                   </div>
-                                  <span class="bx-app-path mono">svchost.exe (DoSvc) · Background patch</span>
+                                </div>
+
+                                <div class="bx-app-bar-col">
+                                  <div class="bx-app-bar-track" aria-hidden="true">
+                                    <div class="bx-app-bar-fill" data-app-bar="winupdate"></div>
+                                  </div>
+                                  <div class="bx-app-rates mono">
+                                    <span class="text-crimson" data-app-down="winupdate">38.4 Mbps</span>
+                                    <span class="text-amber" data-app-up="winupdate">1.8 Mbps</span>
+                                  </div>
+                                </div>
+
+                                <div class="bx-app-actions">
+                                  <button type="button" class="bx-btn-focus" data-app-focus="winupdate">Focus</button>
+                                  <button type="button" class="bx-btn-block" data-app-block="winupdate" aria-pressed="false">Block</button>
+                                  <span class="bx-row-chevron" aria-hidden="true">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                                      <path d="M4.5 6.2L8 9.8L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                  </span>
                                 </div>
                               </div>
 
-                              <div class="bx-app-bar-col">
-                                <div class="bx-app-bar-track" aria-hidden="true">
-                                  <div class="bx-app-bar-fill" data-app-bar="winupdate"></div>
+                              <div id="app-details-winupdate" class="bx-app-details" data-app-details="winupdate" hidden>
+                                <div class="bx-details-grid mono">
+                                  <div class="bx-detail-cell">
+                                    <span>PIDs</span>
+                                    <strong>3240 (Delivery Optimization)</strong>
+                                  </div>
+                                  <div class="bx-detail-cell">
+                                    <span>Sockets</span>
+                                    <strong>TCP 8 · UDP 2 · Port 443 / 7680</strong>
+                                  </div>
+                                  <div class="bx-detail-cell bx-detail-wide">
+                                    <span>Executable Path</span>
+                                    <strong>C:\Windows\System32\svchost.exe -k NetworkService -p -s DoSvc</strong>
+                                  </div>
                                 </div>
-                                <div class="bx-app-rates mono">
-                                  <span class="text-crimson" data-app-down="winupdate">38.4 Mbps</span>
-                                  <span class="text-amber" data-app-up="winupdate">1.8 Mbps</span>
+                                <div class="bx-details-foot">
+                                  <span class="bx-auth-badge mono">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                      <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Authenticode Verified · Microsoft Windows</span>
+                                  </span>
+                                  <div class="bx-details-actions">
+                                    <button type="button" class="bx-btn-focus" data-app-focus="winupdate">Focus</button>
+                                    <button type="button" class="bx-btn-block" data-app-block="winupdate" aria-pressed="false">Block</button>
+                                  </div>
                                 </div>
-                              </div>
-
-                              <div class="bx-app-actions">
-                                <button type="button" class="bx-btn-focus" data-app-focus="winupdate">Focus</button>
-                                <button
-                                  type="button"
-                                  class="bx-btn-block"
-                                  data-app-block="winupdate"
-                                  aria-pressed="false"
-                                >
-                                  Block
-                                </button>
                               </div>
                             </div>
 
                             <!-- OneDrive -->
                             <div class="bx-app-row" data-app-row="onedrive" role="listitem">
-                              <div class="bx-app-identity">
-                                <span class="bx-app-icon bx-icon-cloud" aria-hidden="true">
-                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                                    <path
-                                      d="M4.6 12H11.8C13.1 12 14.1 11 14.1 9.7C14.1 8.5 13.2 7.6 12.1 7.4C11.7 5.4 10 4 7.9 4C5.7 4 3.9 5.7 3.7 7.8C2.6 8.1 1.9 9 1.9 10.1C1.9 11.2 2.8 12 4.6 12Z"
-                                      stroke="currentColor"
-                                      stroke-width="1.35"
-                                      stroke-linejoin="round"
-                                    />
-                                  </svg>
-                                </span>
-                                <div class="bx-app-meta">
-                                  <div class="bx-app-name-line">
-                                    <strong class="bx-app-name">OneDrive</strong>
-                                    <span class="bx-app-badge mono" data-app-badge="onedrive">ACTIVE</span>
+                              <div class="bx-app-row-main" data-app-expand="onedrive" role="button" tabindex="0" aria-expanded="false" aria-controls="app-details-onedrive">
+                                <div class="bx-app-identity">
+                                  <span class="bx-app-icon bx-icon-cloud" aria-hidden="true">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                      <path
+                                        d="M4.6 12H11.8C13.1 12 14.1 11 14.1 9.7C14.1 8.5 13.2 7.6 12.1 7.4C11.7 5.4 10 4 7.9 4C5.7 4 3.9 5.7 3.7 7.8C2.6 8.1 1.9 9 1.9 10.1C1.9 11.2 2.8 12 4.6 12Z"
+                                        stroke="currentColor"
+                                        stroke-width="1.35"
+                                        stroke-linejoin="round"
+                                      />
+                                    </svg>
+                                  </span>
+                                  <div class="bx-app-meta">
+                                    <div class="bx-app-name-line">
+                                      <strong class="bx-app-name">OneDrive</strong>
+                                      <span class="bx-app-badge mono" data-app-badge="onedrive">ACTIVE</span>
+                                    </div>
+                                    <span class="bx-app-path mono">OneDrive.exe · Cloud folder sync</span>
                                   </div>
-                                  <span class="bx-app-path mono">OneDrive.exe · Cloud folder sync</span>
+                                </div>
+
+                                <div class="bx-app-bar-col">
+                                  <div class="bx-app-bar-track" aria-hidden="true">
+                                    <div class="bx-app-bar-fill" data-app-bar="onedrive"></div>
+                                  </div>
+                                  <div class="bx-app-rates mono">
+                                    <span class="text-crimson" data-app-down="onedrive">16.4 Mbps</span>
+                                    <span class="text-amber" data-app-up="onedrive">10.3 Mbps</span>
+                                  </div>
+                                </div>
+
+                                <div class="bx-app-actions">
+                                  <button type="button" class="bx-btn-focus" data-app-focus="onedrive">Focus</button>
+                                  <button type="button" class="bx-btn-block" data-app-block="onedrive" aria-pressed="false">Block</button>
+                                  <span class="bx-row-chevron" aria-hidden="true">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                                      <path d="M4.5 6.2L8 9.8L11.5 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                  </span>
                                 </div>
                               </div>
 
-                              <div class="bx-app-bar-col">
-                                <div class="bx-app-bar-track" aria-hidden="true">
-                                  <div class="bx-app-bar-fill" data-app-bar="onedrive"></div>
+                              <div id="app-details-onedrive" class="bx-app-details" data-app-details="onedrive" hidden>
+                                <div class="bx-details-grid mono">
+                                  <div class="bx-detail-cell">
+                                    <span>PIDs</span>
+                                    <strong>7820, 7892</strong>
+                                  </div>
+                                  <div class="bx-detail-cell">
+                                    <span>Sockets</span>
+                                    <strong>TCP 6 · UDP 0 · Port 443 (TLS 1.3)</strong>
+                                  </div>
+                                  <div class="bx-detail-cell bx-detail-wide">
+                                    <span>Executable Path</span>
+                                    <strong>C:\Program Files\Microsoft OneDrive\OneDrive.exe</strong>
+                                  </div>
                                 </div>
-                                <div class="bx-app-rates mono">
-                                  <span class="text-crimson" data-app-down="onedrive">16.4 Mbps</span>
-                                  <span class="text-amber" data-app-up="onedrive">10.3 Mbps</span>
+                                <div class="bx-details-foot">
+                                  <span class="bx-auth-badge mono">
+                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                      <path d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                                      <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Authenticode Verified · Microsoft Corporation</span>
+                                  </span>
+                                  <div class="bx-details-actions">
+                                    <button type="button" class="bx-btn-focus" data-app-focus="onedrive">Focus</button>
+                                    <button type="button" class="bx-btn-block" data-app-block="onedrive" aria-pressed="false">Block</button>
+                                  </div>
                                 </div>
-                              </div>
-
-                              <div class="bx-app-actions">
-                                <button type="button" class="bx-btn-focus" data-app-focus="onedrive">Focus</button>
-                                <button
-                                  type="button"
-                                  class="bx-btn-block"
-                                  data-app-block="onedrive"
-                                  aria-pressed="false"
-                                >
-                                  Block
-                                </button>
                               </div>
                             </div>
+                          </div>
+
+                          <div class="bx-apps-empty mono" data-apps-empty hidden>
+                            No applications match your current filter. Clear search or disable Active Only.
                           </div>
                         </div>
                       </div>
@@ -938,7 +1201,10 @@
                                   Sublayer standby · All apps permitted
                                 </span>
                               </div>
-                              <span class="bx-excl-badge mono" data-excl-state-pill>STANDBY</span>
+                              <div class="bx-excl-head-right">
+                                <span class="bx-excl-timer mono" data-excl-timer hidden>00:00:00</span>
+                                <span class="bx-excl-badge mono" data-excl-state-pill>STANDBY</span>
+                              </div>
                             </div>
 
                             <p class="bx-excl-desc">
@@ -974,15 +1240,25 @@
                                   Cuts background traffic to 0 B/s · Auto-restores on exit
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                class="bx-engage-btn"
-                                data-excl-toggle-btn
-                                aria-pressed="false"
-                              >
-                                <span class="bx-engage-dot" aria-hidden="true"></span>
-                                <span data-excl-toggle-label>Engage Exclusive Mode</span>
-                              </button>
+                              <div class="bx-engage-actions">
+                                <button
+                                  type="button"
+                                  class="bx-engage-btn"
+                                  data-excl-toggle-btn
+                                  aria-pressed="false"
+                                >
+                                  <span class="bx-engage-dot" aria-hidden="true"></span>
+                                  <span data-excl-toggle-label>Engage Exclusive Mode</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  class="bx-mini-btn bx-emergency-btn"
+                                  data-excl-emergency-restore
+                                  title="Purge all WFP filters and restore every app immediately"
+                                >
+                                  Emergency Restore
+                                </button>
+                              </div>
                             </div>
 
                             <div class="bx-excl-metrics mono">
@@ -1001,12 +1277,12 @@
                             </div>
                           </div>
 
-                          <!-- Right: Allow-List Exemptions + Live Lockdown Feed -->
+                          <!-- Right: Allow-List Exemptions + Custom App Exemption Form -->
                           <div class="bx-panel bx-allow-panel">
                             <div class="bx-panel-head">
                               <div class="bx-panel-title-wrap">
                                 <h3 class="bx-panel-title">Allow-List Exemptions</h3>
-                                <span class="bx-panel-meta mono">Keep voice chat or tools alive</span>
+                                <span class="bx-panel-meta mono" data-allow-count-meta>Keep voice chat or tools alive</span>
                               </div>
                             </div>
 
@@ -1052,6 +1328,21 @@
                               </label>
                             </div>
 
+                            <div class="bx-custom-exempt-block">
+                              <form class="bx-custom-exempt-form" data-custom-exempt-form>
+                                <input
+                                  type="text"
+                                  class="bx-custom-input mono"
+                                  data-custom-exempt-input
+                                  placeholder="e.g. Spotify.exe"
+                                  aria-label="Add custom app exemption executable"
+                                  maxlength="48"
+                                />
+                                <button type="submit" class="bx-mini-btn bx-custom-add-btn">Add</button>
+                              </form>
+                              <div class="bx-custom-pills" data-custom-exempt-list aria-label="Custom exempt executables"></div>
+                            </div>
+
                             <div class="bx-failsafe-note mono">
                               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                                 <path
@@ -1067,6 +1358,87 @@
                           </div>
                         </div>
                       </div>
+
+                      <!-- ==================== VIEW 4: ANALYTICS ==================== -->
+                      <div class="bx-view" data-bx-view="analytics">
+                        <div class="bx-panel bx-analytics-panel" data-spotlight="analytics">
+                          <div class="bx-panel-head bx-analytics-head">
+                            <div class="bx-panel-title-wrap">
+                              <h3 class="bx-panel-title">Bandwidth Usage Analytics</h3>
+                              <span class="bx-panel-meta mono" data-analytics-meta>
+                                Daily window · Last 24 hours · Per-process ETW rollup
+                              </span>
+                            </div>
+
+                            <div class="bx-analytics-controls">
+                              <div class="bx-range-seg" role="group" aria-label="Analytics time range">
+                                <button type="button" class="bx-range-btn" data-analytics-range="hourly" aria-pressed="false">Hourly</button>
+                                <button type="button" class="bx-range-btn is-active" data-analytics-range="daily" aria-pressed="true">Daily</button>
+                                <button type="button" class="bx-range-btn" data-analytics-range="weekly" aria-pressed="false">Weekly</button>
+                                <button type="button" class="bx-range-btn" data-analytics-range="monthly" aria-pressed="false">Monthly</button>
+                              </div>
+                              <button type="button" class="bx-btn-crimson bx-export-btn" data-analytics-export-csv>
+                                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                  <path
+                                    d="M8 2.4V10.1M8 10.1L5 7.1M8 10.1L11 7.1M2.8 13H13.2"
+                                    stroke="currentColor"
+                                    stroke-width="1.55"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                  />
+                                </svg>
+                                <span>Export CSV</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div class="bx-analytics-kpis">
+                            <div class="bx-kpi-card">
+                              <div class="bx-kpi-head">
+                                <span class="bx-kpi-label">Total Downloaded</span>
+                                <span class="bx-swatch bx-swatch-crimson" aria-hidden="true"></span>
+                              </div>
+                              <div class="bx-kpi-val mono text-crimson" data-an-down>38.6 GB</div>
+                              <div class="bx-kpi-sub mono" data-an-down-sub>Avg 1.61 GB/hr · 86% of total</div>
+                            </div>
+
+                            <div class="bx-kpi-card">
+                              <div class="bx-kpi-head">
+                                <span class="bx-kpi-label">Total Uploaded</span>
+                                <span class="bx-swatch bx-swatch-amber" aria-hidden="true"></span>
+                              </div>
+                              <div class="bx-kpi-val mono text-amber" data-an-up>6.42 GB</div>
+                              <div class="bx-kpi-sub mono" data-an-up-sub>Avg 274 MB/hr · 14% of total</div>
+                            </div>
+
+                            <div class="bx-kpi-card">
+                              <div class="bx-kpi-head">
+                                <span class="bx-kpi-label">Top Consumer</span>
+                                <span class="bx-swatch bx-swatch-mint" aria-hidden="true"></span>
+                              </div>
+                              <div class="bx-kpi-val mono" data-an-top>Google Chrome</div>
+                              <div class="bx-kpi-sub mono" data-an-top-sub>16.4 GB · 36.4% share</div>
+                            </div>
+
+                            <div class="bx-kpi-card">
+                              <div class="bx-kpi-head">
+                                <span class="bx-kpi-label">Peak Speed</span>
+                                <span class="bx-swatch bx-swatch-neutral" aria-hidden="true"></span>
+                              </div>
+                              <div class="bx-kpi-val mono" data-an-peak>618.4 Mbps</div>
+                              <div class="bx-kpi-sub mono" data-an-peak-sub>Recorded on Intel I225-V 2.5GbE</div>
+                            </div>
+                          </div>
+
+                          <div class="bx-analytics-breakdown">
+                            <div class="bx-breakdown-head">
+                              <span class="bx-field-label">Per-Application Traffic Breakdown</span>
+                              <span class="bx-panel-meta mono" data-an-total-label>Total volume: 45.02 GB</span>
+                            </div>
+                            <div class="bx-analytics-bars" data-analytics-bars></div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     <!-- Frosted In-App Toast -->
@@ -1077,7 +1449,7 @@
                   </div>
                 </div>
 
-                <!-- Docked Bottom 3-Point Interactive Callout Bar -->
+                <!-- Docked Bottom 4-Point Interactive Callout Bar -->
                 <div class="stage-callout-bar" role="region" aria-live="polite" aria-label="Selected console capability">
                   <div class="stage-callout-copy">
                     <div class="stage-callout-head">
@@ -1102,6 +1474,10 @@
                     <button type="button" class="callout-pill" data-callout-select="2" aria-pressed="false">
                       <span class="mono callout-pill-num">3</span>
                       <span>Focus Lockdown</span>
+                    </button>
+                    <button type="button" class="callout-pill" data-callout-select="3" aria-pressed="false">
+                      <span class="mono callout-pill-num">4</span>
+                      <span>Analytics</span>
                     </button>
                   </div>
                 </div>
@@ -1261,7 +1637,7 @@
                   >
                     <span class="hub-ring-outer" aria-hidden="true"></span>
                     <span class="hub-icon-shell">
-                      <img src="/assets/bandwidthx-icon.png" alt="BandwidthX WFP Engine" width="38" height="38" data-brand-img />
+                      <img src="./assets/bandwidthx-icon.png" alt="BandwidthX WFP Engine" width="38" height="38" data-brand-img />
                     </span>
                     <span class="hub-copy">
                       <span class="hub-name">BandwidthX WFP ALE Engine</span>
@@ -1286,7 +1662,7 @@
                       </span>
                       <div class="nic-title-wrap">
                         <span class="pkt-name">Physical NIC / Internet</span>
-                        <span class="pkt-rate mono">Realtek 2.5GbE · Full Duplex</span>
+                        <span class="pkt-rate mono" data-nic-adapter-label>Intel I225-V 2.5GbE · Full Duplex</span>
                       </div>
                     </div>
 
@@ -1461,7 +1837,7 @@
               <div class="download-hub-brand">
                 <div class="download-icon-frame">
                   <img
-                    src="/assets/bandwidthx-icon.png"
+                    src="./assets/bandwidthx-icon.png"
                     alt="BandwidthX application icon"
                     width="52"
                     height="52"
@@ -1471,7 +1847,7 @@
                 <div class="download-hub-copy">
                   <div class="download-title-row">
                     <h3 class="download-hub-title" data-download-title>BandwidthX for Windows</h3>
-                    <span class="release-live-pill mono" data-release-tag>v1.0.0</span>
+                    <span class="release-live-pill mono" data-release-tag>v3.1.0</span>
                   </div>
                   <p class="download-hub-meta mono" data-download-meta>
                     Windows 10 / 11 64-bit · Native WFP + ETW · GitHub Releases
@@ -1552,7 +1928,7 @@
     <footer class="site-footer">
       <div class="container footer-inner">
         <div class="footer-brand">
-          <img src="/assets/bandwidthx-icon.png" alt="" width="20" height="20" class="brand-icon" data-brand-img />
+          <img src="./assets/bandwidthx-icon.png" alt="" width="20" height="20" class="brand-icon" data-brand-img />
           <span>Built by Abhinav (Banisher2005) · MIT License</span>
         </div>
         <div class="footer-links">
@@ -1594,8 +1970,8 @@
       </button>
     </aside>
 
-    <script src="/shader-bg.js"></script>
-    <script src="/preloader.js"></script>
-    <script src="/app.js"></script>
+    <script src="./shader-bg.js"></script>
+    <script src="./preloader.js"></script>
+    <script src="./app.js"></script>
   </body>
 </html>
