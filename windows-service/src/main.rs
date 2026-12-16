@@ -206,7 +206,10 @@ fn validate_running_process(
 
         let actual_ts =
             ((creation_time.dwHighDateTime as u64) << 32) | (creation_time.dwLowDateTime as u64);
-        if actual_ts != claimed_creation_time {
+        // Allow up to 1024 ticks (~102.4 microseconds) tolerance so IEEE-754 double round-trips
+        // (JavaScript Number max safe integer is 2^53 while 64-bit Windows FILETIME is ~57 bits)
+        // never trigger false-positive PID-reuse rejections, while real recycled PIDs still fail.
+        if actual_ts.abs_diff(claimed_creation_time) > 1024 {
             CloseHandle(handle);
             return Err(format!(
                 "PID reuse detected: PID {} was recycled (expected timestamp {}, actual is {})",

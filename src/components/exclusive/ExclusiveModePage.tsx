@@ -44,6 +44,7 @@ interface ExclusiveModePageProps {
     exemptions?: string[]
   ) => Promise<void> | void;
   onEmergencyRestore: () => void;
+  onElevateSession?: () => void;
 }
 
 const CORE_WINDOWS_ESSENTIALS = ['System', 'svchost.exe', 'lsass.exe', 'services.exe'];
@@ -69,6 +70,7 @@ export const ExclusiveModePage: React.FC<ExclusiveModePageProps> = ({
   onUpdateExemptions,
   onToggleExclusive,
   onEmergencyRestore,
+  onElevateSession,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [userSelectedExe, setUserSelectedExe] = useState<string | null>(null);
@@ -400,6 +402,15 @@ export const ExclusiveModePage: React.FC<ExclusiveModePageProps> = ({
                 >
                   <Unlock className="w-4 h-4" strokeWidth={2.2} />
                   <span>Disengage Exclusive Focus</span>
+                </button>
+              ) : !serviceStatus.is_elevated && onElevateSession ? (
+                <button
+                  type="button"
+                  onClick={onElevateSession}
+                  className="flex-1 py-2.5 px-4 rounded-[9px] bg-accent hover:bg-accent-hover text-accent-fg font-display text-sm font-bold shadow-crimson inline-flex items-center justify-center gap-2 transition-all"
+                >
+                  <Shield className="w-4 h-4" strokeWidth={2.2} />
+                  <span>Elevate as Administrator (UAC) to Unlock Focus</span>
                 </button>
               ) : (
                 <button

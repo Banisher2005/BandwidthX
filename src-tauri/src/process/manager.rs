@@ -279,6 +279,55 @@ impl ProcessManager {
         self.get_process_identity(pid).1
     }
 
+    /// Finds any currently running process matching `exe_path` (case-insensitive)
+    /// and returns its exact `(pid, creation_time, full_path)`.
+    pub fn find_live_process_by_path(&self, exe_path: &str) -> Option<(u32, u64, String)> {
+        if exe_path.trim().is_empty() {
+            return None;
+        }
+        let target_name = std::path::Path::new(exe_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+
+        let snapshot: HANDLE = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if (snapshot as isize) == -1 {
+            return None;
+        }
+
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+
+        let mut result = None;
+        unsafe {
+            if Process32FirstW(snapshot, &mut entry) != 0 {
+                loop {
+                    let pid = entry.th32ProcessID;
+                    if pid > 4 {
+                        let name_len = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let name = String::from_utf16_lossy(&entry.szExeFile[..name_len]);
+                        if target_name.is_empty() || name.eq_ignore_ascii_case(target_name) {
+                            let (ts, path) = self.get_process_identity(pid);
+                            if ts > 0 && path.eq_ignore_ascii_case(exe_path) {
+                                result = Some((pid, ts, path));
+                                break;
+                            }
+                        }
+                    }
+                    if Process32NextW(snapshot, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snapshot);
+        }
+        result
+    }
+
     /// Safely terminates an exact running process instance after verifying PID and creation time.
     /// Never terminates other processes sharing the executable name.
     pub fn terminate_process(&self, pid: u32, claimed_creation_time: u64) -> Result<bool, String> {
@@ -322,7 +371,7 @@ impl ProcessManager {
                 {
                     let actual_ts = ((creation_time.dwHighDateTime as u64) << 32)
                         | (creation_time.dwLowDateTime as u64);
-                    if actual_ts != claimed_creation_time {
+                    if actual_ts.abs_diff(claimed_creation_time) > 1024 {
                         CloseHandle(handle);
                         return Err(format!(
                             "PID recycling detected: PID {} was replaced (expected timestamp {}, actual is {})",

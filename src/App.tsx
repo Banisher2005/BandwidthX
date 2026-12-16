@@ -619,6 +619,7 @@ export function App() {
             onUpdateExemptions={handleUpdateExemptions}
             onToggleExclusive={handleToggleExclusive}
             onEmergencyRestore={() => setRestoreConfirmOpen(true)}
+            onElevateSession={() => void handleElevateSession()}
           />
         )}
 

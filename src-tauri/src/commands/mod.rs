@@ -321,12 +321,42 @@ pub async fn enable_exclusive_mode(
     exemptions: Option<Vec<String>>,
 ) -> Result<ExclusiveModeState, String> {
     require_admin_privileges("enable Exclusive Mode")?;
+
+    // Resolve the exact 64-bit Windows FILETIME directly in Rust so JavaScript 53-bit float
+    // precision loss never causes false PID-reuse mismatches in the privileged service.
+    let claimed_ts = target_creation_time.unwrap_or(0);
+    let (live_ts, live_path) = state.process_mgr.get_process_identity(target_pid);
+    let (resolved_pid, resolved_ts, resolved_path) = if live_ts > 0
+        && live_path.eq_ignore_ascii_case(&exe_path)
+    {
+        if claimed_ts > 0 && live_ts.abs_diff(claimed_ts) > 10_000_000 {
+            return Err(format!(
+                "Process PID {} changed before Exclusive Mode was confirmed. Please re-select {}.",
+                target_pid, app_name
+            ));
+        }
+        (target_pid, live_ts, live_path)
+    } else {
+        // If the selected worker PID just exited (common in multi-process browsers/apps),
+        // locate another live sibling process with the exact same executable path.
+        let sibling = state
+            .process_mgr
+            .find_live_process_by_path(&exe_path)
+            .ok_or_else(|| {
+                format!(
+                    "Target application '{}' is no longer running (PID {} exited).",
+                    app_name, target_pid
+                )
+            })?;
+        (sibling.0, sibling.1, sibling.2)
+    };
+
     state
         .service
         .enable_exclusive_mode(
-            target_pid,
-            target_creation_time.unwrap_or(0),
-            &exe_path,
+            resolved_pid,
+            resolved_ts,
+            &resolved_path,
             &app_name,
             exemptions.unwrap_or_default(),
         )
