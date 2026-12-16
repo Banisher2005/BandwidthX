@@ -1,12 +1,10 @@
-export type PageType = 
-  | 'network' 
-  | 'applications' 
-  | 'services' 
-  | 'exclusive' 
-  | 'settings' 
-  | 'overview' 
-  | 'analytics' 
-  | 'rules';
+export type PageType =
+  | 'network'
+  | 'applications'
+  | 'exclusive'
+  | 'analytics'
+  | 'services'
+  | 'settings';
 
 export type RuleType =
   | 'allow'
@@ -146,10 +144,31 @@ export interface ServiceStatus {
 
 export interface TrafficHistoryPoint {
   time: string;
-  download: number; // in KB/s or MB/s
+  download: number;
   upload: number;
   rawDownload: number;
   rawUpload: number;
+}
+
+export type NetHealthStatus = 'online' | 'degraded' | 'offline' | 'probing';
+
+export interface NetHealthSample {
+  timestamp: string;
+  ping_ms: number | null;
+  dns_ms: number | null;
+  ok: boolean;
+}
+
+export interface NetHealthSnapshot {
+  status: NetHealthStatus;
+  target_host: string;
+  ping_ms: number | null;
+  jitter_ms: number | null;
+  packet_loss_pct: number;
+  dns_ms: number | null;
+  uptime_pct: number;
+  last_checked: string | null;
+  history: NetHealthSample[];
 }
 
 export interface AnalyticsRecord {

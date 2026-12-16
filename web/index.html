@@ -1,0 +1,1601 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BandwidthX | Windows Bandwidth Monitor, Net Checker &amp; WFP Exclusive Mode</title>
+    <meta
+      name="description"
+      content="Real-time incoming and outgoing Windows bandwidth monitor, live latency and speed checker, and kernel-level WFP Exclusive Mode that cuts background noise and dedicates your connection to one app."
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="robots" content="index, follow" />
+    <meta name="author" content="Abhinav (Banisher2005)" />
+    <meta name="theme-color" content="#090607" />
+
+    <meta property="og:site_name" content="BandwidthX" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="BandwidthX | Monitor Every Byte. Focus All Bandwidth Into One App." />
+    <meta
+      property="og:description"
+      content="Native Windows Filtering Platform (WFP) bandwidth control, ETW per-app telemetry, live latency diagnostics, and one-click Exclusive Focus Mode."
+    />
+    <meta property="og:image" content="/assets/bandwidthx-icon.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="BandwidthX for Windows" />
+    <meta
+      name="twitter:description"
+      content="Real-time per-app bandwidth telemetry, live net checker, and WFP Exclusive Mode for Windows 10 &amp; 11."
+    />
+
+    <link rel="icon" type="image/png" href="/assets/bandwidthx-icon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <!-- Top 2px Crimson Scroll-Progress Hairline -->
+    <div class="scroll-progress-bar" data-scroll-progress aria-hidden="true"></div>
+
+    <!-- Full-Viewport Reactive Crimson-Obsidian WebGL Shader -->
+    <canvas id="bg-shader-canvas" aria-hidden="true"></canvas>
+
+    <!-- Subtle Ambient Fiber Beams Above the Shader -->
+    <div class="bg-beams-overlay" aria-hidden="true">
+      <svg class="bg-beams-svg" viewBox="0 0 1440 900" fill="none" preserveAspectRatio="xMidYMin slice">
+        <defs>
+          <linearGradient id="bx-beam-1" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#e11d48" stop-opacity="0" />
+            <stop offset="45%" stop-color="#f43f5e" stop-opacity="0.72" />
+            <stop offset="78%" stop-color="#fb923c" stop-opacity="0.82" />
+            <stop offset="100%" stop-color="#fb923c" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="bx-beam-2" x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#fb923c" stop-opacity="0" />
+            <stop offset="40%" stop-color="#f43f5e" stop-opacity="0.65" />
+            <stop offset="75%" stop-color="#e11d48" stop-opacity="0.76" />
+            <stop offset="100%" stop-color="#e11d48" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="bx-beam-3" x1="0%" y1="15%" x2="100%" y2="85%">
+            <stop offset="0%" stop-color="#e11d48" stop-opacity="0" />
+            <stop offset="50%" stop-color="#ff3b5c" stop-opacity="0.54" />
+            <stop offset="85%" stop-color="#fb923c" stop-opacity="0.48" />
+            <stop offset="100%" stop-color="#fb923c" stop-opacity="0" />
+          </linearGradient>
+        </defs>
+        <path class="beam-rail" d="M-120 180 C 260 65, 580 420, 990 225 C 1220 120, 1360 190, 1560 80" />
+        <path class="beam-rail" d="M-100 395 C 320 220, 700 545, 1080 325 C 1280 215, 1410 290, 1580 195" />
+        <path class="beam-rail" d="M-140 570 C 240 440, 590 680, 970 470 C 1220 335, 1380 410, 1560 315" />
+
+        <path class="beam-pulse beam-pulse-1" d="M-120 180 C 260 65, 580 420, 990 225 C 1220 120, 1360 190, 1560 80" stroke="url(#bx-beam-1)" />
+        <path class="beam-pulse beam-pulse-2" d="M-100 395 C 320 220, 700 545, 1080 325 C 1280 215, 1410 290, 1580 195" stroke="url(#bx-beam-2)" />
+        <path class="beam-pulse beam-pulse-3" d="M-140 570 C 240 440, 590 680, 970 470 C 1220 335, 1380 410, 1560 315" stroke="url(#bx-beam-3)" />
+      </svg>
+    </div>
+
+    <!-- Glass Curtain Preloader (auto-hidden without JS, skipped on repeat session visits & reduced motion) -->
+    <div id="bx-preloader" class="preloader" role="status" aria-live="polite" aria-label="Loading BandwidthX showcase">
+      <div class="preloader-card">
+        <div class="preloader-top">
+          <div class="preloader-brand">
+            <img
+              id="preloader-icon-img"
+              src="/assets/bandwidthx-icon.png"
+              alt=""
+              class="preloader-icon"
+              width="34"
+              height="34"
+            />
+            <span class="preloader-wordmark">BandwidthX</span>
+          </div>
+          <span class="preloader-pct mono" id="preloader-pct">00%</span>
+        </div>
+
+        <div class="preloader-bars-stage" aria-hidden="true">
+          <div class="preloader-bars" id="preloader-bars"></div>
+        </div>
+
+        <div class="preloader-progress-track" aria-hidden="true">
+          <div class="preloader-progress-fill" id="preloader-progress-fill"></div>
+        </div>
+
+        <div class="preloader-foot">
+          <span class="preloader-dot" aria-hidden="true"></span>
+          <p class="preloader-status mono" id="preloader-status">Initializing crimson shader</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Single Floating Pill Navbar -->
+    <header class="site-header" data-topbar>
+      <div class="nav-pill-shell">
+        <a href="#overview" class="brand-lockup" aria-label="BandwidthX home">
+          <img src="/assets/bandwidthx-icon.png" alt="" class="brand-icon" width="26" height="26" data-brand-img />
+          <span class="brand-word">BandwidthX</span>
+          <span class="version-pill mono" data-release-tag>v3.1.0</span>
+        </a>
+
+        <nav class="main-nav" aria-label="Primary navigation" data-main-nav>
+          <span class="nav-sliding-pill" data-nav-pill aria-hidden="true"></span>
+          <a href="#overview" class="nav-link is-active" data-nav-target="overview">Overview</a>
+          <a href="#live-app" class="nav-link" data-nav-target="live-app">Live App</a>
+          <a href="#packet-engine" class="nav-link" data-nav-target="packet-engine">Packet Engine</a>
+          <a href="#architecture" class="nav-link" data-nav-target="architecture">Architecture</a>
+          <a href="#download" class="nav-link" data-nav-target="download">Download</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            class="icon-btn theme-toggle-btn"
+            data-site-theme-toggle
+            aria-label="Switch to Alabaster-Rose Light Mode"
+            aria-pressed="false"
+            title="Toggle Dark / Light theme"
+          >
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.8" stroke="currentColor" stroke-width="1.45" />
+              <path
+                d="M8 1.6V3.1M8 12.9V14.4M1.6 8H3.1M12.9 8H14.4M3.5 3.5L4.55 4.55M11.45 11.45L12.5 12.5M12.5 3.5L11.45 4.55M4.55 11.45L3.5 12.5"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M12.9 9.95A5.25 5.25 0 0 1 6.05 3.1a5.45 5.45 0 1 0 6.85 6.85Z"
+                stroke="currentColor"
+                stroke-width="1.45"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <a
+            href="https://github.com/Banisher2005/BandwidthX"
+            class="icon-btn nav-github-btn"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="BandwidthX on GitHub"
+            title="BandwidthX on GitHub"
+          >
+            <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path
+                fill-rule="evenodd"
+                d="M8 1.33A6.67 6.67 0 0 0 5.89 14.32c.33.06.45-.14.45-.32v-1.15c-1.86.4-2.25-.79-2.25-.79-.3-.77-.74-.98-.74-.98-.61-.41.04-.4.04-.4.67.05 1.03.69 1.03.69.6 1.02 1.56.73 1.94.56.06-.43.23-.73.43-.9-1.48-.17-3.04-.74-3.04-3.3 0-.73.26-1.32.69-1.79-.07-.17-.3-.85.07-1.77 0 0 .56-.18 1.83.68a6.38 6.38 0 0 1 3.34 0c1.27-.86 1.83-.68 1.83-.68.37.92.14 1.6.07 1.77.43.47.69 1.06.69 1.79 0 2.57-1.56 3.13-3.05 3.29.24.21.45.62.45 1.24v1.84c0 .18.12.39.46.32A6.67 6.67 0 0 0 8 1.33Z"
+              />
+            </svg>
+          </a>
+
+          <a
+            href="#download"
+            class="btn btn-nav-cta"
+            data-magnetic
+          >
+            <span>Download</span>
+            <span class="mono" data-release-tag>v1.0.0</span>
+          </a>
+
+          <button
+            type="button"
+            class="mobile-menu-btn"
+            data-mobile-toggle
+            aria-expanded="false"
+            aria-controls="mobile-nav-drawer"
+            aria-label="Open navigation menu"
+          >
+            <svg width="19" height="19" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3.5 6H16.5M3.5 10H16.5M3.5 14H16.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="mobile-nav-drawer" class="mobile-drawer" hidden>
+        <div class="mobile-drawer-inner">
+          <a href="#overview" class="mobile-nav-link" data-mobile-link>Overview</a>
+          <a href="#live-app" class="mobile-nav-link" data-mobile-link>Live App</a>
+          <a href="#packet-engine" class="mobile-nav-link" data-mobile-link>Packet Engine</a>
+          <a href="#architecture" class="mobile-nav-link" data-mobile-link>Architecture</a>
+          <a href="#download" class="mobile-nav-link" data-mobile-link>Download</a>
+          <a
+            href="https://github.com/Banisher2005/BandwidthX"
+            class="mobile-nav-link"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-mobile-link
+            >GitHub</a
+          >
+          <a
+            href="#download"
+            class="btn btn-primary mobile-download-btn"
+            data-mobile-link
+          >
+            Download for Windows
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <!-- Confident Editorial Hero -->
+      <section id="overview" class="hero-section">
+        <div class="container">
+          <div class="hero-stack">
+            <h1 class="hero-title hero-stagger-1">
+              Monitor every byte. Focus all bandwidth into one app.
+            </h1>
+
+            <p class="hero-lead hero-stagger-2">
+              BandwidthX combines a real-time incoming and outgoing Windows bandwidth monitor, live latency and speed
+              checker, and kernel-level WFP Exclusive Mode that cuts background noise and dedicates your connection to
+              one app.
+            </p>
+
+            <div class="hero-actions hero-stagger-3">
+              <a
+                href="https://github.com/Banisher2005/BandwidthX/releases/latest"
+                class="btn btn-primary btn-hero-primary"
+                data-installer-link
+                data-magnetic
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 2.4V10.4M8 10.4L4.75 7.15M8 10.4L11.25 7.15M2.75 13H13.25"
+                    stroke="currentColor"
+                    stroke-width="1.65"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span data-hero-cta-label>Download for Windows</span>
+              </a>
+
+              <a href="#live-app" class="btn btn-glass btn-hero-secondary" data-magnetic>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 8H13M9.25 4.25L13 8L9.25 11.75"
+                    stroke="currentColor"
+                    stroke-width="1.55"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>Try Interactive Console</span>
+              </a>
+            </div>
+
+            <ul class="proof-strip hero-stagger-4" aria-label="Core engineering highlights">
+              <li>
+                <span class="proof-dot" aria-hidden="true"></span>
+                <span>Zero Kernel Driver Hacks</span>
+              </li>
+              <li>
+                <span class="proof-dot" aria-hidden="true"></span>
+                <span>Native WFP Sublayer</span>
+              </li>
+              <li>
+                <span class="proof-dot" aria-hidden="true"></span>
+                <span>Live ETW Telemetry</span>
+              </li>
+              <li>
+                <span class="proof-dot" aria-hidden="true"></span>
+                <span>MIT Open Source</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SHOWSTOPPER CENTERPIECE #1: Living 3D-Tilting Interactive BandwidthX Desktop Console -->
+      <section id="live-app" class="showcase-section hero-stagger-5" aria-label="Interactive BandwidthX desktop console">
+        <div class="container">
+          <!-- Outer Sliding-Pill Workspace Switcher + Theme Preview Toggle -->
+          <div class="showcase-toolbar">
+            <div class="showcase-tabs" role="tablist" aria-label="BandwidthX console workspaces" data-showcase-tabs>
+              <span class="showcase-pill-indicator" data-showcase-pill aria-hidden="true"></span>
+              <button
+                type="button"
+                role="tab"
+                id="ws-tab-monitor"
+                class="showcase-tab is-active"
+                aria-selected="true"
+                aria-controls="stage-viewport"
+                data-workspace="monitor"
+              >
+                Live Monitor &amp; Net Checker
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="ws-tab-apps"
+                class="showcase-tab"
+                aria-selected="false"
+                aria-controls="stage-viewport"
+                data-workspace="apps"
+              >
+                Applications
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="ws-tab-exclusive"
+                class="showcase-tab"
+                aria-selected="false"
+                aria-controls="stage-viewport"
+                data-workspace="exclusive"
+              >
+                Exclusive Mode
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="preview-theme-pill"
+              data-console-theme-toggle
+              aria-pressed="false"
+              title="Toggle console Dark / Light preview"
+            >
+              <svg class="preview-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="2.7" stroke="currentColor" stroke-width="1.4" />
+                <path
+                  d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <svg class="preview-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M12.8 9.9A5.2 5.2 0 0 1 6.1 3.2a5.4 5.4 0 1 0 6.7 6.7Z"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span data-console-theme-label>Light Preview</span>
+            </button>
+          </div>
+
+          <!-- 3D-Tilting Frosted Glass App Frame -->
+          <div class="stage-3d-wrap" data-stage-3d-wrap>
+            <div class="stage-3d-frame glow-card" data-glow-card data-stage-3d-frame>
+              <div class="glow-border-layer" aria-hidden="true"></div>
+              <div class="stage-specular-sheen" aria-hidden="true"></div>
+
+              <div class="stage-frame-inner">
+                <div
+                  id="stage-viewport"
+                  class="stage-screen-viewport"
+                  role="tabpanel"
+                  aria-labelledby="ws-tab-monitor"
+                  data-stage-viewport
+                >
+                  <!-- Authentic BandwidthX Desktop Console -->
+                  <div class="bx-app-shell" data-bx-shell data-bx-theme="dark">
+                    <!-- Console Topbar -->
+                    <div class="bx-topbar">
+                      <div class="bx-brand-group">
+                        <img
+                          src="/assets/bandwidthx-icon.png"
+                          alt=""
+                          width="22"
+                          height="22"
+                          class="bx-logo"
+                          data-brand-img
+                        />
+                        <span class="bx-brand-name">BandwidthX</span>
+                        <span class="bx-status-pill bx-pill-mint" data-bx-wfp-pill>
+                          <span class="bx-led" aria-hidden="true"></span>
+                          <span data-bx-wfp-status>WFP ALE Ready</span>
+                        </span>
+                        <span class="bx-status-pill bx-pill-crimson bx-hide-md" data-bx-lock-pill hidden>
+                          <span class="bx-led bx-led-crimson" aria-hidden="true"></span>
+                          <span data-bx-lock-text>LOCKED: Valorant</span>
+                        </span>
+                      </div>
+
+                      <div class="bx-nav-seg" role="tablist" aria-label="Console views">
+                        <button
+                          type="button"
+                          role="tab"
+                          class="bx-nav-btn is-active"
+                          aria-selected="true"
+                          data-bx-tab="monitor"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path
+                              d="M1.8 10.5L5.2 6.8L8.1 9.2L11.5 4.4L14.2 6.6"
+                              stroke="currentColor"
+                              stroke-width="1.45"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            />
+                          </svg>
+                          <span>Monitor</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          class="bx-nav-btn"
+                          aria-selected="false"
+                          data-bx-tab="apps"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                            <rect x="9" y="2.2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                            <rect x="2.2" y="9" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                            <rect x="9" y="9" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                          </svg>
+                          <span>Applications</span>
+                          <span class="bx-count-badge mono" data-bx-active-apps-badge>5</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          class="bx-nav-btn"
+                          aria-selected="false"
+                          data-bx-tab="exclusive"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path
+                              d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z"
+                              stroke="currentColor"
+                              stroke-width="1.4"
+                              stroke-linejoin="round"
+                            />
+                            <circle cx="8" cy="8" r="1.6" fill="currentColor" />
+                          </svg>
+                          <span>Exclusive</span>
+                        </button>
+                      </div>
+
+                      <div class="bx-topbar-actions">
+                        <button
+                          type="button"
+                          class="bx-quick-lock-btn"
+                          data-bx-quick-exclusive
+                          aria-pressed="false"
+                        >
+                          <span class="bx-quick-dot" aria-hidden="true"></span>
+                          <span data-bx-quick-exclusive-label>Exclusive Off</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="bx-icon-btn"
+                          data-console-theme-toggle
+                          aria-label="Toggle console Dark or Light theme"
+                          aria-pressed="false"
+                          title="Toggle Dark / Light Console"
+                        >
+                          <svg class="preview-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <circle cx="8" cy="8" r="2.7" stroke="currentColor" stroke-width="1.4" />
+                            <path
+                              d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4"
+                              stroke="currentColor"
+                              stroke-width="1.35"
+                              stroke-linecap="round"
+                            />
+                          </svg>
+                          <svg class="preview-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path
+                              d="M12.8 9.9A5.2 5.2 0 0 1 6.1 3.2a5.4 5.4 0 1 0 6.7 6.7Z"
+                              stroke="currentColor"
+                              stroke-width="1.4"
+                              stroke-linejoin="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Console Body -->
+                    <div class="bx-body">
+                      <!-- ==================== VIEW 1: LIVE MONITOR & NET CHECKER ==================== -->
+                      <div class="bx-view is-active" data-bx-view="monitor">
+                        <!-- Live Telemetry Strip -->
+                        <div class="bx-kpi-grid" data-spotlight="monitor">
+                          <div class="bx-kpi-card">
+                            <div class="bx-kpi-head">
+                              <span class="bx-kpi-label">Incoming Download</span>
+                              <span class="bx-swatch bx-swatch-crimson" aria-hidden="true"></span>
+                            </div>
+                            <div class="bx-kpi-val mono" data-kpi-down>118.4 Mbps</div>
+                            <div class="bx-kpi-sub mono" data-kpi-down-sub>Peak 164.2 Mbps · Realtek 2.5GbE</div>
+                          </div>
+
+                          <div class="bx-kpi-card">
+                            <div class="bx-kpi-head">
+                              <span class="bx-kpi-label">Outgoing Upload</span>
+                              <span class="bx-swatch bx-swatch-amber" aria-hidden="true"></span>
+                            </div>
+                            <div class="bx-kpi-val mono" data-kpi-up>24.8 Mbps</div>
+                            <div class="bx-kpi-sub mono" data-kpi-up-sub>Peak 41.0 Mbps · Full Duplex</div>
+                          </div>
+
+                          <div class="bx-kpi-card">
+                            <div class="bx-kpi-head">
+                              <span class="bx-kpi-label">Live Latency</span>
+                              <span class="bx-swatch bx-swatch-mint" aria-hidden="true"></span>
+                            </div>
+                            <div class="bx-kpi-val mono" data-kpi-ping>18.4 ms</div>
+                            <div class="bx-kpi-sub mono" data-kpi-ping-sub>Jitter 2.1 ms · 0.0% Loss</div>
+                          </div>
+
+                          <div class="bx-kpi-card">
+                            <div class="bx-kpi-head">
+                              <span class="bx-kpi-label">WFP Filter Mode</span>
+                              <span class="bx-swatch bx-swatch-neutral" aria-hidden="true"></span>
+                            </div>
+                            <div class="bx-kpi-val mono" data-kpi-mode>Open</div>
+                            <div class="bx-kpi-sub mono" data-kpi-mode-sub>5 apps active · 0 blocked</div>
+                          </div>
+                        </div>
+
+                        <!-- Live Waveform + Net Checker & Speed Test Split -->
+                        <div class="bx-monitor-grid">
+                          <!-- Live Scrolling Waveform Card -->
+                          <div class="bx-panel bx-chart-panel" data-spotlight="monitor">
+                            <div class="bx-panel-head">
+                              <div class="bx-panel-title-wrap">
+                                <h3 class="bx-panel-title">Live Interface Throughput</h3>
+                                <span class="bx-panel-meta mono" data-chart-meta>ETW 10 Hz · 60 s rolling window</span>
+                              </div>
+                              <div class="bx-legend mono">
+                                <span class="bx-legend-item">
+                                  <span class="bx-legend-dot bx-dot-crimson" aria-hidden="true"></span>
+                                  <span>Down</span>
+                                </span>
+                                <span class="bx-legend-item">
+                                  <span class="bx-legend-dot bx-dot-amber" aria-hidden="true"></span>
+                                  <span>Up</span>
+                                </span>
+                              </div>
+                            </div>
+
+                            <div class="bx-chart-well">
+                              <canvas
+                                id="bx-live-chart"
+                                class="bx-live-chart"
+                                width="640"
+                                height="216"
+                                aria-label="Live download and upload throughput chart"
+                              ></canvas>
+                            </div>
+
+                            <div class="bx-chart-foot mono">
+                              <span>Adapter: <strong>Realtek PCIe 2.5GbE</strong></span>
+                              <span>Session: <strong data-session-total>14.82 GB</strong></span>
+                              <span data-chart-state-note>All processes monitored</span>
+                            </div>
+                          </div>
+
+                          <!-- Right Rail: Net Checker + Radial Speed Test -->
+                          <div class="bx-side-stack">
+                            <!-- Live Net Checker Card -->
+                            <div class="bx-panel bx-net-panel" data-spotlight="net-checker">
+                              <div class="bx-panel-head">
+                                <div class="bx-panel-title-wrap">
+                                  <h3 class="bx-panel-title">Net Checker</h3>
+                                  <span class="bx-health-pill mono" data-net-health>Healthy</span>
+                                </div>
+                                <button type="button" class="bx-mini-btn" data-net-ping-btn>
+                                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <path
+                                      d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.5V5.2H10.5"
+                                      stroke="currentColor"
+                                      stroke-width="1.45"
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                    />
+                                  </svg>
+                                  <span>Probe</span>
+                                </button>
+                              </div>
+
+                              <dl class="bx-net-metrics mono">
+                                <div class="bx-net-cell">
+                                  <dt>ICMP Ping</dt>
+                                  <dd data-net-ping>18.4 ms</dd>
+                                </div>
+                                <div class="bx-net-cell">
+                                  <dt>Jitter</dt>
+                                  <dd data-net-jitter>2.1 ms</dd>
+                                </div>
+                                <div class="bx-net-cell">
+                                  <dt>Packet Loss</dt>
+                                  <dd data-net-loss>0.0%</dd>
+                                </div>
+                                <div class="bx-net-cell">
+                                  <dt>DNS 1.1.1.1</dt>
+                                  <dd data-net-dns>4.8 ms</dd>
+                                </div>
+                              </dl>
+                            </div>
+
+                            <!-- Interactive Radial Speed Test Card -->
+                            <div class="bx-panel bx-speed-panel" data-spotlight="net-checker">
+                              <div class="bx-panel-head">
+                                <div class="bx-panel-title-wrap">
+                                  <h3 class="bx-panel-title">Speed Test</h3>
+                                  <span class="bx-panel-meta mono" data-speed-phase>Ready · Multi-Stream</span>
+                                </div>
+                                <button type="button" class="bx-btn-crimson" data-run-speed-test>
+                                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                    <path d="M4.5 3L12.5 8L4.5 13V3Z" fill="currentColor" />
+                                  </svg>
+                                  <span data-speed-btn-label>Run Speed Test</span>
+                                </button>
+                              </div>
+
+                              <div class="bx-gauge-row">
+                                <div class="bx-gauge-wrap">
+                                  <svg class="bx-gauge-svg" viewBox="0 0 140 94" aria-hidden="true">
+                                    <defs>
+                                      <linearGradient id="bx-gauge-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+                                        <stop offset="0%" stop-color="#e11d48" />
+                                        <stop offset="55%" stop-color="#f43f5e" />
+                                        <stop offset="100%" stop-color="#fb923c" />
+                                      </linearGradient>
+                                    </defs>
+                                    <path
+                                      class="bx-gauge-track"
+                                      d="M 18 78 A 52 52 0 1 1 122 78"
+                                      fill="none"
+                                      stroke-width="9"
+                                      stroke-linecap="round"
+                                    />
+                                    <path
+                                      class="bx-gauge-arc"
+                                      data-speed-arc
+                                      d="M 18 78 A 52 52 0 1 1 122 78"
+                                      fill="none"
+                                      stroke="url(#bx-gauge-grad)"
+                                      stroke-width="9"
+                                      stroke-linecap="round"
+                                      stroke-dasharray="212"
+                                      stroke-dashoffset="165"
+                                    />
+                                  </svg>
+                                  <div class="bx-gauge-center">
+                                    <span class="bx-gauge-num mono" data-speed-gauge-val>482</span>
+                                    <span class="bx-gauge-unit mono" data-speed-gauge-unit>Mbps</span>
+                                  </div>
+                                </div>
+
+                                <div class="bx-speed-readouts mono">
+                                  <div class="bx-speed-stat">
+                                    <span>Latency</span>
+                                    <strong data-speed-res-ping>11.2 ms</strong>
+                                  </div>
+                                  <div class="bx-speed-stat">
+                                    <span>Download</span>
+                                    <strong class="text-crimson" data-speed-res-down>482.6 Mbps</strong>
+                                  </div>
+                                  <div class="bx-speed-stat">
+                                    <span>Upload</span>
+                                    <strong class="text-amber" data-speed-res-up>148.4 Mbps</strong>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- ==================== VIEW 2: APPLICATIONS ==================== -->
+                      <div class="bx-view" data-bx-view="apps">
+                        <div class="bx-panel bx-apps-panel">
+                          <div class="bx-panel-head bx-apps-head">
+                            <div class="bx-panel-title-wrap">
+                              <h3 class="bx-panel-title">Active Windows Processes</h3>
+                              <span class="bx-panel-meta mono" data-apps-summary>
+                                5 live processes · Click Focus to dedicate your connection
+                              </span>
+                            </div>
+                            <button type="button" class="bx-mini-btn" data-apps-unblock-all>
+                              Restore All
+                            </button>
+                          </div>
+
+                          <div class="bx-apps-list" data-bx-apps-list role="list">
+                            <!-- Valorant -->
+                            <div class="bx-app-row" data-app-row="valorant" role="listitem">
+                              <div class="bx-app-identity">
+                                <span class="bx-app-icon bx-icon-valorant" aria-hidden="true">
+                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                    <path d="M2.2 3.5L7.6 12.2H10.2L4.8 3.5H2.2ZM11.1 3.5L9.1 6.8L10.5 9.1L13.8 3.5H11.1Z" fill="currentColor" />
+                                  </svg>
+                                </span>
+                                <div class="bx-app-meta">
+                                  <div class="bx-app-name-line">
+                                    <strong class="bx-app-name">Valorant</strong>
+                                    <span class="bx-app-badge mono" data-app-badge="valorant">ACTIVE</span>
+                                  </div>
+                                  <span class="bx-app-path mono">VALORANT-Win64-Shipping.exe · PID 14820</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-bar-col">
+                                <div class="bx-app-bar-track" aria-hidden="true">
+                                  <div class="bx-app-bar-fill" data-app-bar="valorant"></div>
+                                </div>
+                                <div class="bx-app-rates mono">
+                                  <span class="text-crimson" data-app-down="valorant">14.2 Mbps</span>
+                                  <span class="text-amber" data-app-up="valorant">4.1 Mbps</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-actions">
+                                <button type="button" class="bx-btn-focus" data-app-focus="valorant">Focus</button>
+                                <button
+                                  type="button"
+                                  class="bx-btn-block"
+                                  data-app-block="valorant"
+                                  aria-pressed="false"
+                                >
+                                  Block
+                                </button>
+                              </div>
+                            </div>
+
+                            <!-- Google Chrome -->
+                            <div class="bx-app-row" data-app-row="chrome" role="listitem">
+                              <div class="bx-app-identity">
+                                <span class="bx-app-icon bx-icon-chrome" aria-hidden="true">
+                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                    <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" />
+                                    <circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4" />
+                                    <path d="M8 5.9H13.1M6.2 9L3.6 4.5M9.8 9L7.2 13.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                                  </svg>
+                                </span>
+                                <div class="bx-app-meta">
+                                  <div class="bx-app-name-line">
+                                    <strong class="bx-app-name">Google Chrome</strong>
+                                    <span class="bx-app-badge mono" data-app-badge="chrome">ACTIVE</span>
+                                  </div>
+                                  <span class="bx-app-path mono">chrome.exe · 18 tabs · 4K stream</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-bar-col">
+                                <div class="bx-app-bar-track" aria-hidden="true">
+                                  <div class="bx-app-bar-fill" data-app-bar="chrome"></div>
+                                </div>
+                                <div class="bx-app-rates mono">
+                                  <span class="text-crimson" data-app-down="chrome">42.6 Mbps</span>
+                                  <span class="text-amber" data-app-up="chrome">3.4 Mbps</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-actions">
+                                <button type="button" class="bx-btn-focus" data-app-focus="chrome">Focus</button>
+                                <button
+                                  type="button"
+                                  class="bx-btn-block"
+                                  data-app-block="chrome"
+                                  aria-pressed="false"
+                                >
+                                  Block
+                                </button>
+                              </div>
+                            </div>
+
+                            <!-- Discord -->
+                            <div class="bx-app-row" data-app-row="discord" role="listitem">
+                              <div class="bx-app-identity">
+                                <span class="bx-app-icon bx-icon-discord" aria-hidden="true">
+                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                    <path
+                                      d="M3.2 4.6C4.6 3.7 6.2 3.4 8 3.4C9.8 3.4 11.4 3.7 12.8 4.6L13.7 10.6C12.3 11.7 10.7 12.3 9.4 12.5L8.8 11.3H7.2L6.6 12.5C5.3 12.3 3.7 11.7 2.3 10.6L3.2 4.6Z"
+                                      stroke="currentColor"
+                                      stroke-width="1.35"
+                                      stroke-linejoin="round"
+                                    />
+                                    <circle cx="6.1" cy="8.1" r="0.9" fill="currentColor" />
+                                    <circle cx="9.9" cy="8.1" r="0.9" fill="currentColor" />
+                                  </svg>
+                                </span>
+                                <div class="bx-app-meta">
+                                  <div class="bx-app-name-line">
+                                    <strong class="bx-app-name">Discord</strong>
+                                    <span class="bx-app-badge mono" data-app-badge="discord">ACTIVE</span>
+                                  </div>
+                                  <span class="bx-app-path mono">Discord.exe · Voice + Screen Share</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-bar-col">
+                                <div class="bx-app-bar-track" aria-hidden="true">
+                                  <div class="bx-app-bar-fill" data-app-bar="discord"></div>
+                                </div>
+                                <div class="bx-app-rates mono">
+                                  <span class="text-crimson" data-app-down="discord">6.8 Mbps</span>
+                                  <span class="text-amber" data-app-up="discord">5.2 Mbps</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-actions">
+                                <button type="button" class="bx-btn-focus" data-app-focus="discord">Focus</button>
+                                <button
+                                  type="button"
+                                  class="bx-btn-block"
+                                  data-app-block="discord"
+                                  aria-pressed="false"
+                                >
+                                  Block
+                                </button>
+                              </div>
+                            </div>
+
+                            <!-- Windows Update -->
+                            <div class="bx-app-row" data-app-row="winupdate" role="listitem">
+                              <div class="bx-app-identity">
+                                <span class="bx-app-icon bx-icon-system" aria-hidden="true">
+                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                    <rect x="2.2" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                    <rect x="8.8" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                    <rect x="2.2" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                    <rect x="8.8" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                                  </svg>
+                                </span>
+                                <div class="bx-app-meta">
+                                  <div class="bx-app-name-line">
+                                    <strong class="bx-app-name">Windows Update</strong>
+                                    <span class="bx-app-badge mono" data-app-badge="winupdate">ACTIVE</span>
+                                  </div>
+                                  <span class="bx-app-path mono">svchost.exe (DoSvc) · Background patch</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-bar-col">
+                                <div class="bx-app-bar-track" aria-hidden="true">
+                                  <div class="bx-app-bar-fill" data-app-bar="winupdate"></div>
+                                </div>
+                                <div class="bx-app-rates mono">
+                                  <span class="text-crimson" data-app-down="winupdate">38.4 Mbps</span>
+                                  <span class="text-amber" data-app-up="winupdate">1.8 Mbps</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-actions">
+                                <button type="button" class="bx-btn-focus" data-app-focus="winupdate">Focus</button>
+                                <button
+                                  type="button"
+                                  class="bx-btn-block"
+                                  data-app-block="winupdate"
+                                  aria-pressed="false"
+                                >
+                                  Block
+                                </button>
+                              </div>
+                            </div>
+
+                            <!-- OneDrive -->
+                            <div class="bx-app-row" data-app-row="onedrive" role="listitem">
+                              <div class="bx-app-identity">
+                                <span class="bx-app-icon bx-icon-cloud" aria-hidden="true">
+                                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                    <path
+                                      d="M4.6 12H11.8C13.1 12 14.1 11 14.1 9.7C14.1 8.5 13.2 7.6 12.1 7.4C11.7 5.4 10 4 7.9 4C5.7 4 3.9 5.7 3.7 7.8C2.6 8.1 1.9 9 1.9 10.1C1.9 11.2 2.8 12 4.6 12Z"
+                                      stroke="currentColor"
+                                      stroke-width="1.35"
+                                      stroke-linejoin="round"
+                                    />
+                                  </svg>
+                                </span>
+                                <div class="bx-app-meta">
+                                  <div class="bx-app-name-line">
+                                    <strong class="bx-app-name">OneDrive</strong>
+                                    <span class="bx-app-badge mono" data-app-badge="onedrive">ACTIVE</span>
+                                  </div>
+                                  <span class="bx-app-path mono">OneDrive.exe · Cloud folder sync</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-bar-col">
+                                <div class="bx-app-bar-track" aria-hidden="true">
+                                  <div class="bx-app-bar-fill" data-app-bar="onedrive"></div>
+                                </div>
+                                <div class="bx-app-rates mono">
+                                  <span class="text-crimson" data-app-down="onedrive">16.4 Mbps</span>
+                                  <span class="text-amber" data-app-up="onedrive">10.3 Mbps</span>
+                                </div>
+                              </div>
+
+                              <div class="bx-app-actions">
+                                <button type="button" class="bx-btn-focus" data-app-focus="onedrive">Focus</button>
+                                <button
+                                  type="button"
+                                  class="bx-btn-block"
+                                  data-app-block="onedrive"
+                                  aria-pressed="false"
+                                >
+                                  Block
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- ==================== VIEW 3: EXCLUSIVE MODE ==================== -->
+                      <div class="bx-view" data-bx-view="exclusive">
+                        <div class="bx-exclusive-grid" data-spotlight="exclusive">
+                          <!-- Left: Target App & Master Engage Control -->
+                          <div class="bx-panel bx-exclusive-main">
+                            <div class="bx-panel-head">
+                              <div class="bx-panel-title-wrap">
+                                <h3 class="bx-panel-title">WFP Exclusive Mode</h3>
+                                <span class="bx-panel-meta mono" data-excl-sublayer-status>
+                                  Sublayer standby · All apps permitted
+                                </span>
+                              </div>
+                              <span class="bx-excl-badge mono" data-excl-state-pill>STANDBY</span>
+                            </div>
+
+                            <p class="bx-excl-desc">
+                              Isolate a single Windows application at the WFP ALE connect/recv layer. Non-focused apps
+                              drop to <span class="mono">0 B/s</span> immediately while DNS, DHCP, and your Allow-List stay intact.
+                            </p>
+
+                            <div class="bx-target-picker">
+                              <span class="bx-field-label">Target Application</span>
+                              <div class="bx-target-chips" role="radiogroup" aria-label="Exclusive target application">
+                                <button type="button" class="bx-target-chip is-selected" data-excl-target="valorant" role="radio" aria-checked="true">
+                                  Valorant
+                                </button>
+                                <button type="button" class="bx-target-chip" data-excl-target="chrome" role="radio" aria-checked="false">
+                                  Google Chrome
+                                </button>
+                                <button type="button" class="bx-target-chip" data-excl-target="discord" role="radio" aria-checked="false">
+                                  Discord
+                                </button>
+                                <button type="button" class="bx-target-chip" data-excl-target="winupdate" role="radio" aria-checked="false">
+                                  Windows Update
+                                </button>
+                                <button type="button" class="bx-target-chip" data-excl-target="onedrive" role="radio" aria-checked="false">
+                                  OneDrive
+                                </button>
+                              </div>
+                            </div>
+
+                            <div class="bx-engage-box" data-excl-engage-box>
+                              <div class="bx-engage-copy">
+                                <strong data-excl-engage-title>Ready to focus Valorant</strong>
+                                <span class="mono" data-excl-engage-meta>
+                                  Cuts background traffic to 0 B/s · Auto-restores on exit
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                class="bx-engage-btn"
+                                data-excl-toggle-btn
+                                aria-pressed="false"
+                              >
+                                <span class="bx-engage-dot" aria-hidden="true"></span>
+                                <span data-excl-toggle-label>Engage Exclusive Mode</span>
+                              </button>
+                            </div>
+
+                            <div class="bx-excl-metrics mono">
+                              <div class="bx-excl-metric">
+                                <span>Focused App Speed</span>
+                                <strong class="text-crimson" data-excl-focused-speed>14.2 Mbps</strong>
+                              </div>
+                              <div class="bx-excl-metric">
+                                <span>Background Noise</span>
+                                <strong data-excl-bg-noise>104.2 Mbps</strong>
+                              </div>
+                              <div class="bx-excl-metric">
+                                <span>Latency Impact</span>
+                                <strong class="text-mint" data-excl-ping-impact>18.4 ms</strong>
+                              </div>
+                            </div>
+                          </div>
+
+                          <!-- Right: Allow-List Exemptions + Live Lockdown Feed -->
+                          <div class="bx-panel bx-allow-panel">
+                            <div class="bx-panel-head">
+                              <div class="bx-panel-title-wrap">
+                                <h3 class="bx-panel-title">Allow-List Exemptions</h3>
+                                <span class="bx-panel-meta mono">Keep voice chat or tools alive</span>
+                              </div>
+                            </div>
+
+                            <div class="bx-allow-list" data-bx-allow-list>
+                              <label class="bx-allow-item" data-allow-row="discord">
+                                <div class="bx-allow-info">
+                                  <strong>Discord</strong>
+                                  <span class="mono">Voice channels &amp; push-to-talk</span>
+                                </div>
+                                <input type="checkbox" class="bx-switch-input" data-allow-toggle="discord" checked />
+                              </label>
+
+                              <label class="bx-allow-item" data-allow-row="chrome">
+                                <div class="bx-allow-info">
+                                  <strong>Google Chrome</strong>
+                                  <span class="mono">Browser guides &amp; tabs</span>
+                                </div>
+                                <input type="checkbox" class="bx-switch-input" data-allow-toggle="chrome" />
+                              </label>
+
+                              <label class="bx-allow-item" data-allow-row="winupdate">
+                                <div class="bx-allow-info">
+                                  <strong>Windows Update</strong>
+                                  <span class="mono">System background patches</span>
+                                </div>
+                                <input type="checkbox" class="bx-switch-input" data-allow-toggle="winupdate" />
+                              </label>
+
+                              <label class="bx-allow-item" data-allow-row="onedrive">
+                                <div class="bx-allow-info">
+                                  <strong>OneDrive</strong>
+                                  <span class="mono">Cloud file sync</span>
+                                </div>
+                                <input type="checkbox" class="bx-switch-input" data-allow-toggle="onedrive" />
+                              </label>
+
+                              <label class="bx-allow-item" data-allow-row="valorant">
+                                <div class="bx-allow-info">
+                                  <strong>Valorant</strong>
+                                  <span class="mono">Game client &amp; Vanguard</span>
+                                </div>
+                                <input type="checkbox" class="bx-switch-input" data-allow-toggle="valorant" />
+                              </label>
+                            </div>
+
+                            <div class="bx-failsafe-note mono">
+                              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <path
+                                  d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z"
+                                  stroke="currentColor"
+                                  stroke-width="1.4"
+                                  stroke-linejoin="round"
+                                />
+                                <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                              </svg>
+                              <span>WFP dynamic session auto-clears if app exits or crashes.</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Frosted In-App Toast -->
+                    <div class="bx-toast" role="status" aria-live="polite" data-bx-toast hidden>
+                      <span class="bx-toast-dot" aria-hidden="true"></span>
+                      <span data-bx-toast-text></span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Docked Bottom 3-Point Interactive Callout Bar -->
+                <div class="stage-callout-bar" role="region" aria-live="polite" aria-label="Selected console capability">
+                  <div class="stage-callout-copy">
+                    <div class="stage-callout-head">
+                      <span class="callout-index mono" data-callout-index>01</span>
+                      <strong class="callout-title" data-callout-title>Live Per-App Telemetry</strong>
+                      <span class="callout-mode-tag mono" data-callout-tag>Monitor</span>
+                    </div>
+                    <p class="callout-desc" data-callout-desc>
+                      Watch real-time incoming and outgoing throughput on a 10 Hz ETW stream with zero polling overhead.
+                    </p>
+                  </div>
+
+                  <div class="stage-callout-pills" role="group" aria-label="Console feature spotlights">
+                    <button type="button" class="callout-pill is-active" data-callout-select="0" aria-pressed="true">
+                      <span class="mono callout-pill-num">1</span>
+                      <span>Monitor</span>
+                    </button>
+                    <button type="button" class="callout-pill" data-callout-select="1" aria-pressed="false">
+                      <span class="mono callout-pill-num">2</span>
+                      <span>Net Checker</span>
+                    </button>
+                    <button type="button" class="callout-pill" data-callout-select="2" aria-pressed="false">
+                      <span class="mono callout-pill-num">3</span>
+                      <span>Focus Lockdown</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SHOWSTOPPER CENTERPIECE #2: Live Interactive WFP Packet Flow Diagram -->
+      <section id="packet-engine" class="packet-section" aria-label="Interactive WFP Packet Flow Engine">
+        <div class="container">
+          <div class="section-intro">
+            <h2 class="section-heading">See the WFP sublayer cut noise in real time.</h2>
+            <p class="section-copy">
+              Every app on the left routes through the native Windows Filtering Platform engine before reaching your
+              network card. Click any app node or engage Exclusive Mode to watch background cables sever instantly.
+            </p>
+          </div>
+
+          <div class="packet-card glow-card" data-glow-card data-packet-card>
+            <div class="glow-border-layer" aria-hidden="true"></div>
+            <div class="packet-inner">
+              <div class="packet-head">
+                <div class="packet-head-left">
+                  <span class="led-dot is-pulsing" data-packet-led aria-hidden="true"></span>
+                  <span class="packet-title">WFP ALE Packet Flow</span>
+                  <span class="packet-mode-pill mono" data-packet-mode-pill>Normal Routing · 5 apps flowing</span>
+                </div>
+
+                <div class="packet-head-right">
+                  <span class="packet-hint mono" data-packet-hint>Click app to toggle · Hub locks Exclusive Mode</span>
+                  <button type="button" class="packet-exclusive-btn" data-packet-exclusive-btn aria-pressed="false">
+                    <span class="packet-btn-dot" aria-hidden="true"></span>
+                    <span data-packet-exclusive-label>Engage Exclusive Mode</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="packet-stage" data-packet-stage>
+                <svg class="packet-svg" data-packet-svg aria-hidden="true">
+                  <defs>
+                    <linearGradient id="pkt-grad-crimson" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#e11d48" stop-opacity="0.22" />
+                      <stop offset="52%" stop-color="#f43f5e" stop-opacity="1" />
+                      <stop offset="100%" stop-color="#fb923c" stop-opacity="0.96" />
+                    </linearGradient>
+                    <linearGradient id="pkt-grad-focus" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#ff3b5c" stop-opacity="0.45" />
+                      <stop offset="50%" stop-color="#ff3b5c" stop-opacity="1" />
+                      <stop offset="100%" stop-color="#fb923c" stop-opacity="1" />
+                    </linearGradient>
+                    <linearGradient id="pkt-grad-mint" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#10b981" stop-opacity="0.24" />
+                      <stop offset="55%" stop-color="#34d399" stop-opacity="0.95" />
+                      <stop offset="100%" stop-color="#10b981" stop-opacity="0.9" />
+                    </linearGradient>
+                    <linearGradient id="pkt-grad-blocked" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#e11d48" stop-opacity="0.52" />
+                      <stop offset="65%" stop-color="#e11d48" stop-opacity="0.32" />
+                      <stop offset="100%" stop-color="#e11d48" stop-opacity="0.1" />
+                    </linearGradient>
+                  </defs>
+                  <g data-packet-paths></g>
+                </svg>
+
+                <!-- Left App Nodes -->
+                <div class="packet-col packet-col-apps" role="group" aria-label="Windows application traffic nodes">
+                  <button type="button" class="packet-node is-flowing" data-pkt-node="valorant" aria-pressed="true">
+                    <span class="pkt-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <path d="M2.2 3.5L7.6 12.2H10.2L4.8 3.5H2.2ZM11.1 3.5L9.1 6.8L10.5 9.1L13.8 3.5H11.1Z" fill="currentColor" />
+                      </svg>
+                    </span>
+                    <span class="pkt-copy">
+                      <span class="pkt-name">Valorant</span>
+                      <span class="pkt-rate mono" data-pkt-rate="valorant">14.2 ↓ · 4.1 ↑ Mbps</span>
+                    </span>
+                    <span class="pkt-state mono" data-pkt-state="valorant">LIVE</span>
+                  </button>
+
+                  <button type="button" class="packet-node is-flowing" data-pkt-node="chrome" aria-pressed="true">
+                    <span class="pkt-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" />
+                        <circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4" />
+                      </svg>
+                    </span>
+                    <span class="pkt-copy">
+                      <span class="pkt-name">Google Chrome</span>
+                      <span class="pkt-rate mono" data-pkt-rate="chrome">42.6 ↓ · 3.4 ↑ Mbps</span>
+                    </span>
+                    <span class="pkt-state mono" data-pkt-state="chrome">LIVE</span>
+                  </button>
+
+                  <button type="button" class="packet-node is-flowing" data-pkt-node="discord" aria-pressed="true">
+                    <span class="pkt-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <path
+                          d="M3.2 4.6C4.6 3.7 6.2 3.4 8 3.4C9.8 3.4 11.4 3.7 12.8 4.6L13.7 10.6C12.3 11.7 10.7 12.3 9.4 12.5L8.8 11.3H7.2L6.6 12.5C5.3 12.3 3.7 11.7 2.3 10.6L3.2 4.6Z"
+                          stroke="currentColor"
+                          stroke-width="1.35"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="pkt-copy">
+                      <span class="pkt-name">Discord</span>
+                      <span class="pkt-rate mono" data-pkt-rate="discord">6.8 ↓ · 5.2 ↑ Mbps</span>
+                    </span>
+                    <span class="pkt-state mono" data-pkt-state="discord">LIVE</span>
+                  </button>
+
+                  <button type="button" class="packet-node is-flowing" data-pkt-node="winupdate" aria-pressed="true">
+                    <span class="pkt-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <rect x="2.2" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                        <rect x="8.8" y="2.2" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                        <rect x="2.2" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                        <rect x="8.8" y="8.8" width="5" height="5" rx="0.8" stroke="currentColor" stroke-width="1.35" />
+                      </svg>
+                    </span>
+                    <span class="pkt-copy">
+                      <span class="pkt-name">Windows Update</span>
+                      <span class="pkt-rate mono" data-pkt-rate="winupdate">38.4 ↓ · 1.8 ↑ Mbps</span>
+                    </span>
+                    <span class="pkt-state mono" data-pkt-state="winupdate">LIVE</span>
+                  </button>
+
+                  <button type="button" class="packet-node is-flowing" data-pkt-node="onedrive" aria-pressed="true">
+                    <span class="pkt-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <path
+                          d="M4.6 12H11.8C13.1 12 14.1 11 14.1 9.7C14.1 8.5 13.2 7.6 12.1 7.4C11.7 5.4 10 4 7.9 4C5.7 4 3.9 5.7 3.7 7.8C2.6 8.1 1.9 9 1.9 10.1C1.9 11.2 2.8 12 4.6 12Z"
+                          stroke="currentColor"
+                          stroke-width="1.35"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="pkt-copy">
+                      <span class="pkt-name">OneDrive</span>
+                      <span class="pkt-rate mono" data-pkt-rate="onedrive">16.4 ↓ · 10.3 ↑ Mbps</span>
+                    </span>
+                    <span class="pkt-state mono" data-pkt-state="onedrive">LIVE</span>
+                  </button>
+                </div>
+
+                <!-- Center Hub: BandwidthX WFP ALE Engine -->
+                <div class="packet-col packet-col-hub">
+                  <button
+                    type="button"
+                    class="packet-hub-node"
+                    data-pkt-node="hub-wfp"
+                    aria-pressed="false"
+                    title="Click to toggle WFP Exclusive Mode"
+                  >
+                    <span class="hub-ring-outer" aria-hidden="true"></span>
+                    <span class="hub-icon-shell">
+                      <img src="/assets/bandwidthx-icon.png" alt="BandwidthX WFP Engine" width="38" height="38" data-brand-img />
+                    </span>
+                    <span class="hub-copy">
+                      <span class="hub-name">BandwidthX WFP ALE Engine</span>
+                      <span class="hub-meta mono" data-pkt-hub-meta>Kernel Sublayer · ETW Telemetry</span>
+                    </span>
+                  </button>
+                </div>
+
+                <!-- Right Node: Physical NIC / Internet -->
+                <div class="packet-col packet-col-nic">
+                  <div class="packet-nic-node" data-pkt-node="nic-out">
+                    <div class="nic-head">
+                      <span class="pkt-icon nic-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                          <circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.4" />
+                          <path
+                            d="M2.4 8H13.6M8 2.2C9.8 4 10.6 6 10.6 8C10.6 10 9.8 12 8 13.8M8 2.2C6.2 4 5.4 6 5.4 8C5.4 10 6.2 12 8 13.8"
+                            stroke="currentColor"
+                            stroke-width="1.25"
+                          />
+                        </svg>
+                      </span>
+                      <div class="nic-title-wrap">
+                        <span class="pkt-name">Physical NIC / Internet</span>
+                        <span class="pkt-rate mono">Realtek 2.5GbE · Full Duplex</span>
+                      </div>
+                    </div>
+
+                    <div class="nic-telemetry mono">
+                      <div class="nic-stat">
+                        <span>Total Down</span>
+                        <strong class="text-crimson" data-nic-down>118.4 Mbps</strong>
+                      </div>
+                      <div class="nic-stat">
+                        <span>Total Up</span>
+                        <strong class="text-amber" data-nic-up>24.8 Mbps</strong>
+                      </div>
+                      <div class="nic-stat">
+                        <span>Live Ping</span>
+                        <strong class="text-mint" data-nic-ping>18.4 ms</strong>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <p class="packet-caption" data-packet-caption>
+                All 5 processes share the physical NIC. Engage Exclusive Mode to sever background noise and dedicate full
+                bandwidth to Valorant.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Architecture & Engineering Specs Section -->
+      <section id="architecture" class="specs-section reveal-item">
+        <div class="container">
+          <div class="section-intro">
+            <h2 class="section-heading">Native Windows Filtering Platform. Zero brittle driver hacks.</h2>
+            <p class="section-copy">
+              Built directly on Microsoft's documented WFP ALE sublayers, ETW kernel trace sessions, and a clean
+              privilege-split helper so anti-cheat systems and Windows updates stay undisturbed.
+            </p>
+          </div>
+
+          <div class="specs-glass-frame glow-card" data-glow-card>
+            <div class="glow-border-layer" aria-hidden="true"></div>
+            <div class="specs-columns">
+              <div class="spec-column">
+                <div class="column-head">
+                  <h3 class="column-title">Core Systems Architecture</h3>
+                  <span class="column-tag mono">Win32 / WFP / ETW</span>
+                </div>
+                <dl class="spec-list">
+                  <div class="spec-row">
+                    <dt>WFP ALE Kernel Sublayer vs User-Space Hacks</dt>
+                    <dd>
+                      Enforces per-app <span class="mono">FWP_ACTION_BLOCK</span> and <span class="mono">PERMIT</span>
+                      rules natively inside Windows TCP/IP without injecting DLLs, suspending threads, or installing
+                      unsigned NDIS drivers.
+                    </dd>
+                  </div>
+                  <div class="spec-row">
+                    <dt>ETW Zero-Polling Per-App Telemetry</dt>
+                    <dd>
+                      Consumes real-time <span class="mono">EVENT_TRACE_FLAG_NETWORK_TCPIP</span> kernel events to map
+                      exact incoming and outgoing bytes per PID at 10 Hz with minimal CPU wakeups.
+                    </dd>
+                  </div>
+                  <div class="spec-row">
+                    <dt>Multi-Stream Speed &amp; Live ICMP Net Checker</dt>
+                    <dd>
+                      Pairs native <span class="mono">IcmpSendEcho</span> jitter and packet-loss probes with parallel
+                      HTTP throughput streams so you diagnose ISP congestion without opening a browser.
+                    </dd>
+                  </div>
+                  <div class="spec-row">
+                    <dt>Option-B Privilege Split &amp; Crash Fail-Safe</dt>
+                    <dd>
+                      Unprivileged UI talks over a hardened local pipe to an elevated helper using
+                      <span class="mono">FWPM_SESSION_FLAG_DYNAMIC</span>—if the helper ever exits, Windows strips all
+                      filters automatically.
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="spec-column spec-column-bench">
+                <div class="column-head">
+                  <h3 class="column-title">Measured Technical Specs</h3>
+                  <span class="column-tag mono">Target Budget</span>
+                </div>
+                <table class="bench-table">
+                  <tbody>
+                    <tr>
+                      <th scope="row">Filtering layer</th>
+                      <td class="mono bench-accent-crimson">WFP ALE Connect / Recv</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Session safety guarantee</th>
+                      <td class="mono bench-accent-mint">Dynamic Auto-Cleanup</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Telemetry source</th>
+                      <td class="mono">Kernel ETW + IP Helper</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Sampling cadence</th>
+                      <td class="mono">100 ms (10 Hz)</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Idle CPU footprint</th>
+                      <td class="mono bench-accent-amber">&lt; 1.0% avg</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Third-party kernel drivers</th>
+                      <td class="mono bench-accent-mint">0 required</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Supported OS</th>
+                      <td class="mono">Windows 10 / 11 (x64)</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">License</th>
+                      <td class="mono">MIT Open Source</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3-Step Launch Rail & Dynamic GitHub Releases Download Hub -->
+      <section id="download" class="download-section reveal-item">
+        <div class="container">
+          <div class="section-intro">
+            <h2 class="section-heading">Install, inspect, lock in.</h2>
+            <p class="section-copy">
+              Go from noisy background updates and ping spikes to a dedicated single-app lane in under a minute.
+            </p>
+          </div>
+
+          <div class="steps-rail glow-card" data-glow-card>
+            <div class="glow-border-layer" aria-hidden="true"></div>
+            <ol class="steps-rail-list">
+              <li class="step-rail-item">
+                <span class="step-label mono">Step 01</span>
+                <div class="step-body">
+                  <h3>Install BandwidthX on Windows</h3>
+                  <p>Run the signed-ready Windows installer or portable package. No reboot and no custom driver prompts.</p>
+                </div>
+              </li>
+              <li class="step-rail-item">
+                <span class="step-label mono">Step 02</span>
+                <div class="step-body">
+                  <h3>Monitor live apps &amp; net health</h3>
+                  <p>Spot background bandwidth hogs instantly via ETW telemetry and verify Ping, Jitter, and Speed.</p>
+                </div>
+              </li>
+              <li class="step-rail-item">
+                <span class="step-label mono">Step 03</span>
+                <div class="step-body">
+                  <h3>Engage WFP Exclusive Mode</h3>
+                  <p>Pick your game, stream, or download—keep Discord on the Allow-List—and cut everything else to zero.</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <!-- Glowing Crimson-Obsidian Download Hub -->
+          <div class="download-hub glow-card" data-glow-card>
+            <div class="glow-border-layer" aria-hidden="true"></div>
+            <div class="download-hub-inner">
+              <div class="download-hub-brand">
+                <div class="download-icon-frame">
+                  <img
+                    src="/assets/bandwidthx-icon.png"
+                    alt="BandwidthX application icon"
+                    width="52"
+                    height="52"
+                    data-brand-img
+                  />
+                </div>
+                <div class="download-hub-copy">
+                  <div class="download-title-row">
+                    <h3 class="download-hub-title" data-download-title>BandwidthX for Windows</h3>
+                    <span class="release-live-pill mono" data-release-tag>v1.0.0</span>
+                  </div>
+                  <p class="download-hub-meta mono" data-download-meta>
+                    Windows 10 / 11 64-bit · Native WFP + ETW · GitHub Releases
+                  </p>
+                </div>
+              </div>
+
+              <div class="download-hub-actions">
+                <a
+                  href="https://github.com/Banisher2005/BandwidthX/releases/latest"
+                  class="btn btn-primary"
+                  data-installer-link
+                  data-magnetic
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M8 2.4V10.4M8 10.4L4.75 7.15M8 10.4L11.25 7.15M2.75 13H13.25"
+                      stroke="currentColor"
+                      stroke-width="1.65"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span data-installer-btn-label>Download Installer (.exe)</span>
+                </a>
+
+                <a
+                  href="https://github.com/Banisher2005/BandwidthX/releases"
+                  class="btn btn-glass"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-portable-link
+                  data-magnetic
+                >
+                  <span data-portable-btn-label>Portable / All Releases</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="download-hub-sublinks">
+              <span class="sha-note mono" data-sha-note>
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 1.9L13.1 4.1V7.9C13.1 11 10.9 13.5 8 14.3C5.1 13.5 2.9 11 2.9 7.9V4.1L8 1.9Z"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  />
+                  <path d="M5.7 8.1L7.3 9.7L10.4 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>SHA-256 checksums published with every tagged release</span>
+              </span>
+
+              <div class="download-links-right">
+                <a
+                  href="https://github.com/Banisher2005/BandwidthX/releases"
+                  class="text-link mono"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-sums-link
+                  >SHA256SUMS.txt</a
+                >
+                <a
+                  href="https://github.com/Banisher2005/BandwidthX"
+                  class="text-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >GitHub Source</a
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Quiet Editorial Footer -->
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="/assets/bandwidthx-icon.png" alt="" width="20" height="20" class="brand-icon" data-brand-img />
+          <span>Built by Abhinav (Banisher2005) · MIT License</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/Banisher2005/BandwidthX" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/Banisher2005/BandwidthX/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/Banisher2005/BandwidthX/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Bottom-Right Quick-Action Pill -->
+    <aside class="corner-actions" aria-label="Quick page actions">
+      <div class="corner-toast mono" data-corner-toast role="status" aria-live="polite" hidden>Link copied</div>
+
+      <button type="button" class="corner-btn" data-copy-link aria-label="Copy page link" title="Copy link">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.45" />
+          <path
+            d="M10.5 5.5V3.5C10.5 2.95 10.05 2.5 9.5 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5V9.5C2.5 10.05 2.95 10.5 3.5 10.5H5.5"
+            stroke="currentColor"
+            stroke-width="1.45"
+          />
+        </svg>
+        <span data-copy-link-label>Copy link</span>
+      </button>
+
+      <span class="corner-sep" aria-hidden="true"></span>
+
+      <button type="button" class="corner-btn corner-btn-top" data-scroll-top aria-label="Back to top" title="Back to top">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d="M8 12.5V3.5M8 3.5L4.5 7M8 3.5L11.5 7"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+    </aside>
+
+    <script src="/shader-bg.js"></script>
+    <script src="/preloader.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

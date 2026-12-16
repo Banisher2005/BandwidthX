@@ -527,7 +527,7 @@ fn create_pipe_instance(
 ) -> Result<NamedPipeServer, std::io::Error> {
     let mut options = ServerOptions::new();
     options.first_pipe_instance(first_instance);
-    options.max_instances(8);
+    options.max_instances(32);
 
     let sa_opt = if allow_authenticated_users {
         create_readonly_security_attributes()
@@ -551,7 +551,11 @@ fn create_pipe_instance(
     }
 
     let server = res?;
-    verify_pipe_security_policy(server.as_raw_handle() as HANDLE, allow_authenticated_users)?;
+    // In Windows, all subsequent instances of a named pipe inherit the DACL of the first instance.
+    // Verify security policy authoritatively on the first instance without incurring per-accept overhead.
+    if first_instance {
+        verify_pipe_security_policy(server.as_raw_handle() as HANDLE, allow_authenticated_users)?;
+    }
 
     Ok(server)
 }
@@ -793,7 +797,7 @@ fn dispatch_readonly_request(
         IpcRequest::GetStatus => {
             let is_elevated = HardenedWfpEngine::is_admin();
             let exclusive = engine.get_exclusive_state().is_active;
-            let count = engine.get_active_filter_count();
+            let count = engine.get_active_filter_count() as u32;
             Some(IpcResponse::Status(ServiceStatus {
                 is_running: true,
                 is_elevated,
@@ -803,6 +807,9 @@ fn dispatch_readonly_request(
                 version: env!("CARGO_PKG_VERSION").to_string(),
             }))
         }
+        IpcRequest::GetActiveFilters => Some(IpcResponse::FilterCount {
+            count: engine.get_active_filter_count() as u32,
+        }),
         IpcRequest::GetProcessTelemetry => {
             if let Some(collector) = etw_collector {
                 let (etw_active, counters) = collector.snapshot_counters();
@@ -837,6 +844,19 @@ fn handle_readonly_pipe_request(
     })
 }
 
+const IPC_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn write_ipc_response(server: &mut NamedPipeServer, resp: &IpcResponse) {
+    if let Ok(resp_frame) = encode_frame(resp) {
+        let _ = tokio::time::timeout(IPC_IO_TIMEOUT, async {
+            if server.write_all(&resp_frame).await.is_ok() {
+                let _ = server.flush().await;
+            }
+        })
+        .await;
+    }
+}
+
 async fn read_ipc_request_frame(server: &mut NamedPipeServer) -> Result<Option<IpcRequest>, ()> {
     let mut len_buf = [0u8; 4];
     if let Err(e) = server.read_exact(&mut len_buf).await {
@@ -851,9 +871,7 @@ async fn read_ipc_request_frame(server: &mut NamedPipeServer) -> Result<Option<I
             code: 400,
             message: format!("Invalid frame length: {} (max 1 MB)", frame_len),
         };
-        if let Ok(resp_frame) = encode_frame(&resp) {
-            let _ = server.write_all(&resp_frame).await;
-        }
+        write_ipc_response(server, &resp).await;
         return Ok(None);
     }
 
@@ -878,15 +896,27 @@ async fn read_ipc_request_frame(server: &mut NamedPipeServer) -> Result<Option<I
                 code: 400,
                 message: format!("Malformed request: {}", e),
             };
-            if let Ok(resp_frame) = encode_frame(&resp) {
-                let _ = server.write_all(&resp_frame).await;
-            }
+            write_ipc_response(server, &resp).await;
             Ok(None)
         }
     }
 }
 
+async fn handle_readonly_pipe_client(
+    mut client: NamedPipeServer,
+    engine: Arc<HardenedWfpEngine>,
+    etw_collector: Option<Arc<etw::EtwNetworkCollector>>,
+) {
+    let read_res = tokio::time::timeout(IPC_IO_TIMEOUT, read_ipc_request_frame(&mut client)).await;
+    if let Ok(Ok(Some(req))) = read_res {
+        let resp = handle_readonly_pipe_request(&req, &engine, etw_collector.as_deref());
+        write_ipc_response(&mut client, &resp).await;
+    }
+}
+
 /// Unprivileged read-only telemetry pipe server serving status and ETW counters to standard UI sessions.
+/// Immediately replaces the listening pipe instance on every accept and spawns each connection
+/// handler concurrently so clients never hit ERROR_PIPE_BUSY.
 async fn run_readonly_ipc_server(
     engine: Arc<HardenedWfpEngine>,
     etw_collector: Option<Arc<etw::EtwNetworkCollector>>,
@@ -909,27 +939,191 @@ async fn run_readonly_ipc_server(
             }
         }
 
-        if let Ok(Some(req)) = read_ipc_request_frame(&mut server).await {
-            let resp = handle_readonly_pipe_request(&req, &engine, etw_collector.as_deref());
-            if let Ok(resp_frame) = encode_frame(&resp) {
-                let _ = server.write_all(&resp_frame).await;
-            }
-        }
+        let next_server = create_readonly_pipe_server(false)?;
+        let connected = std::mem::replace(&mut server, next_server);
+        let engine_clone = Arc::clone(&engine);
+        let etw_clone = etw_collector.clone();
 
-        server = create_readonly_pipe_server(false)?;
+        tokio::spawn(async move {
+            handle_readonly_pipe_client(connected, engine_clone, etw_clone).await;
+        });
     }
 
     Ok(())
 }
 
+async fn handle_control_pipe_client(
+    mut client: NamedPipeServer,
+    engine: Arc<HardenedWfpEngine>,
+    etw_collector: Option<Arc<etw::EtwNetworkCollector>>,
+) {
+    // 1. Read the initial bounded IPC frame with timeout
+    let req = match tokio::time::timeout(IPC_IO_TIMEOUT, read_ipc_request_frame(&mut client)).await
+    {
+        Ok(Ok(Some(r))) => r,
+        Ok(Ok(None)) | Ok(Err(())) => return,
+        Err(_) => {
+            eprintln!("[IPC] Timed out reading request frame from client");
+            return;
+        }
+    };
+
+    // 2. Impersonate client synchronously (ImpersonationGuard reverts before any .await),
+    //    validate Builtin Administrators membership, and verify elevated process token.
+    let raw_handle = client.as_raw_handle() as HANDLE;
+    let client_auth = authorize_client(raw_handle);
+
+    let resp: IpcResponse = match client_auth {
+        Err(auth_err) => {
+            eprintln!("⚠ Unauthorized IPC connection rejected: {}", auth_err);
+            IpcResponse::Error {
+                code: 403,
+                message: format!("Access Denied: {}", auth_err),
+            }
+        }
+        Ok(_client_pid) => {
+            // 3. ONLY THEN execute the request!
+            if let Some(ro_resp) =
+                dispatch_readonly_request(&req, &engine, etw_collector.as_deref())
+            {
+                ro_resp
+            } else {
+                let engine_for_blocking = Arc::clone(&engine);
+                let blocking_res = tokio::task::spawn_blocking(move || match req {
+                    IpcRequest::EnableExclusiveMode {
+                        target_pid,
+                        target_creation_time,
+                        target_exe_path,
+                        target_app_name,
+                        exemptions,
+                    } => {
+                        match validate_running_process(
+                            target_pid,
+                            target_creation_time,
+                            &target_exe_path,
+                        ) {
+                            Ok(validated_process) => {
+                                let enforce_res = validated_process.revalidate_and_enforce(
+                                    |path, creation_time| {
+                                        engine_for_blocking.enable_exclusive_mode(
+                                            target_pid,
+                                            creation_time,
+                                            path,
+                                            &target_app_name,
+                                            &exemptions,
+                                        )
+                                    },
+                                );
+
+                                match enforce_res {
+                                    Ok(_) => IpcResponse::Ok {
+                                        message: format!(
+                                            "Exclusive Mode enabled for {} (PID {})",
+                                            target_app_name, target_pid
+                                        ),
+                                    },
+                                    Err(e) => IpcResponse::Error {
+                                        code: 1,
+                                        message: e,
+                                    },
+                                }
+                            }
+                            Err(e) => IpcResponse::Error {
+                                code: 2,
+                                message: e,
+                            },
+                        }
+                    }
+                    IpcRequest::DisableExclusiveMode => {
+                        engine_for_blocking.disable_exclusive_mode();
+                        IpcResponse::Ok {
+                            message: "Exclusive Mode disabled".to_string(),
+                        }
+                    }
+                    IpcRequest::ApplyRule { rule } => {
+                        if rule.rule_type == bandwidthx_common::RuleType::Block {
+                            if rule.enabled {
+                                match engine_for_blocking
+                                    .block_application(&rule.executable_path, &rule.app_name)
+                                {
+                                    Ok(_) => IpcResponse::Ok {
+                                        message: format!("Blocked {}", rule.app_name),
+                                    },
+                                    Err(e) => IpcResponse::Error {
+                                        code: 3,
+                                        message: e,
+                                    },
+                                }
+                            } else {
+                                match engine_for_blocking.unblock_application(&rule.executable_path)
+                                {
+                                    Ok(removed) => IpcResponse::Ok {
+                                        message: format!(
+                                            "Unblocked {} ({} WFP filters removed)",
+                                            rule.app_name, removed
+                                        ),
+                                    },
+                                    Err(e) => IpcResponse::Error {
+                                        code: 4,
+                                        message: e,
+                                    },
+                                }
+                            }
+                        } else {
+                            IpcResponse::Ok {
+                                message: "Rule acknowledged".to_string(),
+                            }
+                        }
+                    }
+                    IpcRequest::RemoveRule {
+                        rule_id,
+                        executable_path,
+                    } => match engine_for_blocking.unblock_application(&executable_path) {
+                        Ok(removed) => IpcResponse::Ok {
+                            message: format!(
+                                "Removed rule {} ({} WFP filters removed)",
+                                rule_id, removed
+                            ),
+                        },
+                        Err(e) => IpcResponse::Error {
+                            code: 4,
+                            message: e,
+                        },
+                    },
+                    IpcRequest::EmergencyRestore => {
+                        engine_for_blocking.emergency_restore();
+                        IpcResponse::Ok {
+                            message: "Emergency restore completed".to_string(),
+                        }
+                    }
+                    _ => IpcResponse::Ok {
+                        message: "Command processed".to_string(),
+                    },
+                })
+                .await;
+
+                match blocking_res {
+                    Ok(r) => r,
+                    Err(join_err) => IpcResponse::Error {
+                        code: 500,
+                        message: format!("Internal service worker error: {}", join_err),
+                    },
+                }
+            }
+        }
+    };
+
+    write_ipc_response(&mut client, &resp).await;
+}
+
 /// Asynchronous IPC server loop implementing the corrected authorization ordering:
-/// 1. Accept client connection.
-/// 2. Read initial bounded IPC frame.
-/// 3. Impersonate client associated with received message.
-/// 4. Validate administrator group membership.
-/// 5. Validate client process token.
+/// 1. Accept client connection and immediately spin up the next listening pipe instance.
+/// 2. Spawn concurrent handler task.
+/// 3. Read initial bounded IPC frame with timeout.
+/// 4. Impersonate client associated with received message.
+/// 5. Validate administrator group membership & elevated process token.
 /// 6. Revert impersonation on every execution path.
-/// 7. Only then execute request.
+/// 7. Only then execute request, write response, and flush before dropping pipe.
 async fn run_ipc_server(
     engine: Arc<HardenedWfpEngine>,
     etw_collector: Option<Arc<etw::EtwNetworkCollector>>,
@@ -953,129 +1147,15 @@ async fn run_ipc_server(
             }
         }
 
+        // Immediately create next listening pipe instance so concurrent clients never hit ERROR_PIPE_BUSY
+        let next_server = create_named_pipe_server(false)?;
+        let connected = std::mem::replace(&mut server, next_server);
         let engine_clone = Arc::clone(&engine);
-        let raw_handle = server.as_raw_handle() as HANDLE;
+        let etw_clone = etw_collector.clone();
 
-        // 1. Read the initial bounded IPC frame (header + payload)
-        let req = match read_ipc_request_frame(&mut server).await {
-            Ok(Some(r)) => r,
-            _ => {
-                server = create_named_pipe_server(false)?;
-                continue;
-            }
-        };
-
-        // 2. Impersonate client associated with received message, validate admin membership, and process token
-        let client_auth = authorize_client(raw_handle);
-
-        let resp: IpcResponse = match client_auth {
-            Err(auth_err) => {
-                eprintln!("⚠ Unauthorized IPC connection rejected: {}", auth_err);
-                IpcResponse::Error {
-                    code: 403,
-                    message: format!("Access Denied: {}", auth_err),
-                }
-            }
-            Ok(_client_pid) => {
-                // 3. ONLY THEN execute the request!
-                if let Some(ro_resp) =
-                    dispatch_readonly_request(&req, &engine_clone, etw_collector.as_deref())
-                {
-                    ro_resp
-                } else {
-                    match req {
-                        IpcRequest::EnableExclusiveMode {
-                            target_pid,
-                            target_creation_time,
-                            target_exe_path,
-                            target_app_name,
-                            exemptions,
-                        } => {
-                            // Authoritative validation of running target process
-                            match validate_running_process(
-                                target_pid,
-                                target_creation_time,
-                                &target_exe_path,
-                            ) {
-                                Ok(validated_process) => {
-                                    // Revalidate immediately before WFP filter commitment
-                                    let enforce_res = validated_process.revalidate_and_enforce(
-                                        |path, creation_time| {
-                                            engine_clone.enable_exclusive_mode(
-                                                target_pid,
-                                                creation_time,
-                                                path,
-                                                &target_app_name,
-                                                &exemptions,
-                                            )
-                                        },
-                                    );
-
-                                    match enforce_res {
-                                        Ok(_) => IpcResponse::Ok {
-                                            message: format!(
-                                                "Exclusive Mode enabled for {} (PID {})",
-                                                target_app_name, target_pid
-                                            ),
-                                        },
-                                        Err(e) => IpcResponse::Error {
-                                            code: 1,
-                                            message: e,
-                                        },
-                                    }
-                                }
-                                Err(e) => IpcResponse::Error {
-                                    code: 2,
-                                    message: e,
-                                },
-                            }
-                        }
-                        IpcRequest::DisableExclusiveMode => {
-                            engine_clone.disable_exclusive_mode();
-                            IpcResponse::Ok {
-                                message: "Exclusive Mode disabled".to_string(),
-                            }
-                        }
-                        IpcRequest::ApplyRule { rule } => {
-                            if rule.rule_type == bandwidthx_common::RuleType::Block && rule.enabled
-                            {
-                                match engine_clone
-                                    .block_application(&rule.executable_path, &rule.app_name)
-                                {
-                                    Ok(_) => IpcResponse::Ok {
-                                        message: format!("Blocked {}", rule.app_name),
-                                    },
-                                    Err(e) => IpcResponse::Error {
-                                        code: 3,
-                                        message: e,
-                                    },
-                                }
-                            } else {
-                                IpcResponse::Ok {
-                                    message: "Rule acknowledged".to_string(),
-                                }
-                            }
-                        }
-                        IpcRequest::EmergencyRestore => {
-                            engine_clone.emergency_restore();
-                            IpcResponse::Ok {
-                                message: "Emergency restore completed".to_string(),
-                            }
-                        }
-                        _ => IpcResponse::Ok {
-                            message: "Command processed".to_string(),
-                        },
-                    }
-                }
-            }
-        };
-
-        if let Ok(resp_frame) = encode_frame(&resp) {
-            let _ = server.write_all(&resp_frame).await;
-        }
-
-        // Prepare pipe instance for subsequent connections
-        server = create_named_pipe_server(false)?;
+        tokio::spawn(async move {
+            handle_control_pipe_client(connected, engine_clone, etw_clone).await;
+        });
     }
 
     Ok(())
@@ -1397,7 +1477,10 @@ fn query_service_status() -> Result<(), String> {
 /// Runs service in interactive console mode (used when invoked from terminal or for debugging)
 fn run_console_mode() -> Result<(), Box<dyn std::error::Error>> {
     println!("======================================================");
-    println!("  BandwidthX Authoritative Privileged Service v2.3");
+    println!(
+        "  BandwidthX Authoritative Privileged Service v{}",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("  Mode: Interactive Console (Non-SCM)");
     println!("  IPC Address: {}", BANDWIDTHX_IPC_PIPE_NAME);
     println!("  DACL: Verified Builtin Administrators + LocalSystem");
@@ -1410,6 +1493,14 @@ fn run_console_mode() -> Result<(), Box<dyn std::error::Error>> {
         let (shutdown_send, shutdown_recv) = tokio::sync::broadcast::channel::<()>(1);
         *SHUTDOWN_TX.lock() = Some(shutdown_send.clone());
 
+        let shutdown_ctrlc = shutdown_send.clone();
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                eprintln!("[Console] Ctrl+C received. Initiating graceful shutdown...");
+                let _ = shutdown_ctrlc.send(());
+            }
+        });
+
         let engine = Arc::new(HardenedWfpEngine::new());
         // Crash-recovery verification: ensure no stale dynamic state/filters remain at startup
         engine.emergency_restore();
@@ -1418,10 +1509,22 @@ fn run_console_mode() -> Result<(), Box<dyn std::error::Error>> {
         println!("✔ Listening for BandwidthX desktop connections on secured Named Pipe...");
         let etw_collector = etw::EtwNetworkCollector::start().ok();
         let shutdown_ro = shutdown_send.subscribe();
-        let (ctrl_res, _ro_res) = tokio::join!(
+        let (ctrl_res, ro_res) = tokio::join!(
             run_ipc_server(Arc::clone(&engine), etw_collector.clone(), shutdown_recv),
-            run_readonly_ipc_server(engine, etw_collector, shutdown_ro),
+            run_readonly_ipc_server(Arc::clone(&engine), etw_collector.clone(), shutdown_ro),
         );
+        if let Err(e) = ro_res {
+            eprintln!("[Console] Read-only telemetry pipe loop error: {}", e);
+        }
+
+        // Cleanly stop ETW session and purge dynamic WFP filters on console exit
+        if let Some(ref collector) = etw_collector {
+            collector.stop();
+        } else {
+            etw::stop_named_etw_session(etw::KERNEL_NETWORK_SESSION_NAME);
+        }
+        engine.emergency_restore();
+
         ctrl_res
     })
 }
@@ -1474,7 +1577,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return run_console_mode();
             }
             "--version" => {
-                println!("BandwidthX Privileged Network Service v2.3.0");
+                println!(
+                    "BandwidthX Privileged Network Service v{}",
+                    env!("CARGO_PKG_VERSION")
+                );
                 return Ok(());
             }
             "--help" => {
@@ -1543,7 +1649,11 @@ mod tests {
         ));
         assert!(matches!(
             handle_readonly_pipe_request(&IpcRequest::GetStatus, &engine, None),
-            IpcResponse::Status(_)
+            IpcResponse::Status(ref s) if s.version == env!("CARGO_PKG_VERSION") && s.active_filter_count == 0
+        ));
+        assert!(matches!(
+            handle_readonly_pipe_request(&IpcRequest::GetActiveFilters, &engine, None),
+            IpcResponse::FilterCount { count: 0 }
         ));
         assert!(matches!(
             handle_readonly_pipe_request(&IpcRequest::GetExclusiveState, &engine, None),

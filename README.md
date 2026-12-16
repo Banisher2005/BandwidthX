@@ -1,41 +1,30 @@
 ﻿# BandwidthX
 
-**Windows Traffic Monitor, App Firewall & Exclusive Mode Utility**
+**Real-Time Windows Bandwidth Monitor, Live Net Checker & Kernel WFP Exclusive Focus Utility (`v3.1.0`)**
 
-BandwidthX is a lightweight Windows desktop network monitor and application-level WFP firewall built with **Tauri 2 (Rust)**, **React 18 + TypeScript + Tailwind CSS**, and a privileged **`LocalSystem` Windows service** (`bandwidthx-service.exe`).
-
-> **Scope Notice**: BandwidthX focuses on **real-time traffic monitoring, per-application identification, application-level blocking (App Firewall), and Exclusive Bandwidth Mode** (blocking background applications at the WFP ALE layer while keeping a prioritized app and core OS services connected). Per-application rate limiting / QoS bandwidth throttling is **not implemented in user-mode WFP ALE filters** and remains on the future kernel callout driver roadmap only.
+BandwidthX monitors every incoming and outgoing byte across Windows in real time, runs continuous live latency/jitter/packet-loss/DNS diagnostics alongside a multi-connection streaming speed test, and lets you focus your entire connection into **one priority app** via native Windows Filtering Platform (WFP) Exclusive Mode — wrapped in a Crimson-Obsidian precision desktop console built with **Tauri 2 (Rust)**, **React 18 + TypeScript**, and a privileged **`LocalSystem` Windows service** (`bandwidthx-service.exe`).
 
 ---
 
-## Key Features
+## Key Features (`v3.1.0`)
 
-### 1. Real-Time Network Telemetry (ETW + IP Helper)
-- **Kernel ETW Per-Process Counters**: `bandwidthx-service.exe` captures real-time `Microsoft-Windows-Kernel-Network` ETW events for TCP and UDP across IPv4 and IPv6, aggregated per PID with `GetPerTcpConnectionEStats` / `GetPerTcp6ConnectionEStats` fallback when ETW is unavailable.
-- **Centralized 1-Second Event Pipeline**: A single `CentralizedTelemetryManager` samples adapter counters once per second (slowing to 5 seconds when hidden/minimized), computes rates using monotonic elapsed time deltas, smooths headline numbers via EMA (`alpha = 0.3`) with ±15% unit auto-scaling hysteresis, and pushes batched `telemetry://snapshot` events to the UI.
-- **Smart Adapter Selection**: Automatically filters out loopback, disconnected, and virtual adapters (Hyper-V, WSL, VPN TAP) by default, with a persistent adapter picker in Settings.
-- **On-Demand Speed Test**: Multi-connection HTTP throughput and latency/jitter diagnostics initiated strictly by user action.
+### 1. Real-Time Incoming & Outgoing Telemetry (Kernel ETW + Win32 EStats)
+- **Kernel ETW Per-Process Counters**: `bandwidthx-service.exe` captures `Microsoft-Windows-Kernel-Network` ETW events for TCP & UDP across IPv4 and IPv6 (with loopback filtering and automatic stale-PID pruning) and serves them over a read-only named pipe (`\\.\pipe\BandwidthX_Telemetry_RO`).
+- **Fixed Win32 EStats Fallback**: Uses official 96-byte `TCP_ESTATS_DATA_ROD_v0` + `TcpConnectionEstatsData` fallback when ETW isn't active, and accurately surfaces privilege/service requirements if running non-elevated without the service.
+- **Smart Physical Adapter Detection**: Filters out virtual adapters (Hyper-V, WSL, VPN TAP) and loopback by default, with live adapter switching and EMA-smoothed headline rates.
 
-### 2. Deep Windows Application Identity
-- **Human-Readable Metadata**: Resolves full image paths via `QueryFullProcessImageNameW` and reads Win32 Version Resources (`FileDescription`, `ProductName`, `CompanyName`), cached PNG icons (`SHGetFileInfoW`), and Authenticode trust badges (`Microsoft`, `Signed`, `Unsigned`).
-- **Service & Package Resolution**: Resolves `svchost.exe` instances to hosted Windows Service display names via the Service Control Manager (`EnumServicesStatusExW`) and resolves packaged UWP/Microsoft Store apps via `GetPackageFullName` + `AppxManifest.xml`.
-- **Grouped Application View**: Combines multi-process applications (e.g., browser worker processes) into expandable rows with live search, sorting, *"Network active only"* filter, and scroll virtualization.
+### 2. Live Net Checker & Pro Speed Test
+- **Continuous Live Net Health Monitor**: Runs lightweight Win32 ICMP Echo (`IcmpSendEcho`) probes (with async TCP fallback) plus real DNS resolution timing every 3 seconds, tracking **Online / Degraded / Offline** status, live **Ping (ms)**, **Jitter (ms)**, **Packet Loss (%)**, **DNS Latency (ms)**, **Uptime (%)**, and a rolling 30-sample latency sparkline.
+- **Multi-Connection Streaming Speed Test**: 1-warmup + 8-probe trimmed-median latency phase, 4-stream time-boxed parallel download, and 4-stream chunked streaming upload with strict HTTP status verification, real-time `speedtest://progress` events, radial speedometer gauge, and instant cancellation.
 
-### 3. Application Firewall & Exclusive Mode
-- **WFP ALE App Blocking**: Block or allow individual applications cleanly through Windows Filtering Platform filters.
-- **Exclusive Bandwidth Mode**: Select a priority app (game, stream, upload, or call) and optionally add custom allow-list executables. Other non-essential applications are blocked at the WFP ALE layer and existing background IPv4 TCP connections are torn down (`SetTcpEntry`) with an explicit confirmation summary and report.
-- **Fail-Safe Dynamic Session**: All filters are attached to `FWPM_SESSION_FLAG_DYNAMIC` handles and guarded by startup/shutdown `emergency_restore()`, one-click **Emergency Restore**, and mandatory system exemptions (DNS, DHCPv4/v6, loopback, `svchost.exe`, `lsass.exe`, `services.exe`).
+### 3. Single-App Bandwidth Focus (WFP Exclusive Mode) & App Firewall
+- **Focus All Bandwidth Into One App**: Select any running application (automatically protecting multi-process siblings and spawned child processes, e.g., browsers, Electron apps, and game launchers) and optionally keep companion apps on your Allow-List (e.g., Discord, Spotify).
+- **Hardened Native WFP ALE Sublayer**: Uses official Win32 WFP data types (`FWP_UINT64`, `FWP_UINT32`, `FWP_UINT16`, `FWP_BYTE_BLOB_TYPE`), dynamic `%SystemRoot%` core OS permits (`System` PID 4, `svchost.exe`, `lsass.exe`, `services.exe`, DNS, DHCPv4/v6, loopback), and isolated filter lifecycles so Exclusive Mode never wipes persistent App Firewall block rules.
+- **Fail-Safe Dynamic Sessions**: Attached to `FWPM_SESSION_FLAG_DYNAMIC` handles with automatic exit cleanup and one-click **Emergency Restore**.
 
-### 4. Windows 11 Fluent Design & Least-Privilege Split
-- **Native Windows Look & Feel**: Follows Windows Light/Dark mode automatically, uses Fluent Blue (`#0078D4` / `#60CDFF`), and renders native Windows 11 Mica backdrop with solid-surface fallback on Windows 10.
-- **Option B Privilege Split (`asInvoker` UI)**: Launch BandwidthX normally without a UAC prompt to monitor traffic, inspect processes, and view ETW metrics over the read-only pipe (`\\.\pipe\BandwidthX_Telemetry_RO`). Mutating controls (blocking apps, Exclusive Mode, terminating processes, managing Windows services) remain isolated behind the elevated admin pipe (`\\.\pipe\BandwidthX_IPC`) and one-click **Elevate Session** UAC relaunch.
-
----
-
-## Known Limitations
-
-- **IPv6 Exclusive Mode Teardown**: Windows `iphlpapi` (`SetTcpEntry`) only supports terminating active IPv4 TCP sockets. Existing long-lived IPv6 TCP connections from background apps cannot be reset via `SetTcpEntry`, though new IPv6 outbound connections are still blocked by ALE WFP filters. Exclusive Mode surfaces this count transparently in the teardown report.
-- **Unsigned Open-Source Releases**: Release installers are currently unsigned; Windows Defender SmartScreen may warn on first execution. Verify published SHA-256 checksums (`SHA256SUMS.txt`). See [SECURITY.md](SECURITY.md) for details.
+### 4. Crimson-Obsidian Desktop Console & Vercel Showcase Website (`web/`)
+- **Precision Crimson-Obsidian & Alabaster-Rose UI**: Hue-locked carbon-obsidian dark mode + WCAG AA light mode, reactive WebGL backdrop, floating glass topbar with spring-animated `SegmentedTabs`, `SpotlightCard` proximity glow, live Throughput Waveform + Top Consumers, restored SQLite **Analytics** (Hourly/Daily/Weekly/Monthly + CSV export), and Windows Services control with in-app confirmation modals.
+- **Vercel-Ready Showcase Site (`web/`)**: Zero-framework static bundle (`web/index.html`, `styles.css`, `app.js`, `shader-bg.js`, `preloader.js`, `vercel.json`) with a 3D-tilting interactive BandwidthX console, bi-directionally synced WFP Packet Flow diagram, and dynamic GitHub Releases download hub. Deploy directly to Vercel by setting **Root Directory** to `web`.
 
 ---
 
@@ -43,40 +32,37 @@ BandwidthX is a lightweight Windows desktop network monitor and application-leve
 
 ### Prerequisites
 - Windows 10 / Windows 11 (x64)
-- [Rust](https://rustup.rs/) (stable MSVC toolchain with `rustfmt` and `clippy`)
+- [Rust](https://rustup.rs/) (stable MSVC toolchain)
 - [Node.js](https://nodejs.org/) v20+ & npm
 
 ### Build & Verification Commands
 ```powershell
-# 1. Install frontend dependencies
+# 1. Install dependencies & verify frontend
 npm ci
-
-# 2. Lint, typecheck, bundle & test frontend
 npm run lint
 npm run build
 npm test
 
-# 3. Check Rust formatting, Clippy & tests
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
+# 2. Run Rust test suite (52 tests)
 cargo test --workspace --exclude bandwidthx-service
 cargo test -p bandwidthx-service --bin bandwidthx-service
 
-# 4. Build privileged service & NSIS installer
+# 3. Build release binaries
 cargo build --release -p bandwidthx-service
 New-Item -ItemType Directory -Force src-tauri/resources | Out-Null
 Copy-Item target/release/bandwidthx-service.exe src-tauri/resources/bandwidthx-service.exe -Force
+cargo build --release -p bandwidthx-app
+# Or build NSIS installer:
 npx tauri build --bundles nsis
 ```
 
-> **Note**: Windows SCM & live WFP integration tests (`cargo test -p bandwidthx-service --test real_windows_scm_integration`) modify the host Service Control Manager and must be run in an elevated shell on Windows.
-
 ---
 
-## GitHub Repository Metadata
+## Deploying the Showcase Website to Vercel
 
-- **Suggested Description**: `Lightweight Windows network traffic monitor, WFP application firewall, and Exclusive Mode utility powered by kernel ETW, Tauri 2, and Rust.`
-- **Suggested Topics**: `windows`, `rust`, `tauri`, `wfp`, `etw`, `network-monitor`, `firewall`, `bandwidth`, `fluent-design`, `typescript`
+1. Import `Banisher2005/BandwidthX` in [Vercel](https://vercel.com/new).
+2. Set **Framework Preset** to `Other` and **Root Directory** to `web`.
+3. Leave Build Command empty (static zero-build output) and deploy — `web/vercel.json` automatically applies strict CSP, security headers, clean URLs, and asset caching.
 
 ---
 

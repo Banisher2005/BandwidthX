@@ -13,6 +13,9 @@ export default {
         },
         surface: {
           DEFAULT: 'var(--surface-card)',
+          solid: 'var(--surface-card-solid)',
+          panel: 'var(--surface-panel)',
+          well: 'var(--surface-well)',
           secondary: 'var(--surface-subtle)',
           tertiary: 'var(--surface-hover)',
         },
@@ -22,11 +25,18 @@ export default {
         },
         accent: {
           DEFAULT: 'var(--accent)',
+          bright: 'var(--accent-bright)',
+          glow: 'var(--accent-glow)',
           hover: 'var(--accent-hover)',
           subtle: 'var(--accent-subtle)',
           fg: 'var(--accent-fg)',
           primary: 'var(--accent)',
-          secondary: 'var(--chart-secondary)',
+          secondary: 'var(--upload)',
+        },
+        upload: {
+          DEFAULT: 'var(--upload)',
+          bright: 'var(--upload-bright)',
+          subtle: 'var(--upload-subtle)',
         },
         content: {
           primary: 'var(--text-primary)',
@@ -41,8 +51,20 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['"Segoe UI Variable"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"Cascadia Mono"', '"Cascadia Code"', 'Consolas', 'monospace'],
+        display: ['"Plus Jakarta Sans"', '"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"JetBrains Mono"', '"Cascadia Mono"', 'Consolas', 'monospace'],
+      },
+      borderRadius: {
+        panel: '18px',
+        card: '14px',
+        well: '8px',
+        control: '6px',
+      },
+      boxShadow: {
+        panel: 'var(--shadow-panel)',
+        card: 'var(--shadow-card)',
+        crimson: 'var(--shadow-glow-crimson)',
       },
     },
   },

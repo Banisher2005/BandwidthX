@@ -1,11 +1,20 @@
-use crate::network::{CentralizedTelemetryManager, SpeedTestEngine, SpeedTestProgress};
+use crate::network::{
+    CentralizedTelemetryManager, NetHealthMonitor, NetHealthSnapshot, SpeedTestEngine,
+    SpeedTestProgress,
+};
 use crate::process::ProcessManager;
-use crate::service::{ServiceClient, WindowsServiceInfo, WindowsServiceManager};
+use crate::service::{
+    install_or_start_bandwidthx_service, ServiceClient, WindowsServiceInfo, WindowsServiceManager,
+};
 use crate::storage::Database;
 use bandwidthx_common::{
     ExclusiveModeState, GlobalNetworkStats, HardenedWfpEngine, NetworkAdapterInfo, NetworkRule,
     ProcessNetworkInfo, RuleType, ServiceStatus, TelemetrySnapshotPayload,
 };
+use parking_lot::RwLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use tauri::{Emitter, State};
 
 fn require_admin_privileges(action: &str) -> Result<(), String> {
     if HardenedWfpEngine::is_admin() {
@@ -17,15 +26,70 @@ fn require_admin_privileges(action: &str) -> Result<(), String> {
         ))
     }
 }
-use parking_lot::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use tauri::State;
+
+/// Updates `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\BandwidthX` safely without panics.
+fn apply_start_with_windows(enable: bool) -> Result<(), String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_SET_VALUE, REG_SZ,
+    };
+
+    let subkey: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Run\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "BandwidthX\0".encode_utf16().collect();
+
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let open_res = RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        );
+        if open_res != 0 {
+            return Err(format!("Failed to open HKCU Run key (code {})", open_res));
+        }
+
+        let result = if enable {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let quoted = format!("\"{}\"", exe.to_string_lossy());
+            let data_w: Vec<u16> = quoted.encode_utf16().chain(std::iter::once(0)).collect();
+            let byte_len = (data_w.len() * std::mem::size_of::<u16>()) as u32;
+            let set_res = RegSetValueExW(
+                hkey,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                data_w.as_ptr() as *const u8,
+                byte_len,
+            );
+            if set_res == 0 {
+                Ok(())
+            } else {
+                Err(format!("RegSetValueExW failed (code {})", set_res))
+            }
+        } else {
+            let del_res = RegDeleteValueW(hkey, value_name.as_ptr());
+            // ERROR_FILE_NOT_FOUND (2) is fine when removing an already absent startup entry
+            if del_res == 0 || del_res == 2 {
+                Ok(())
+            } else {
+                Err(format!("RegDeleteValueW failed (code {})", del_res))
+            }
+        };
+
+        RegCloseKey(hkey);
+        result
+    }
+}
 
 pub struct AppState {
     pub centralized_telemetry: Arc<CentralizedTelemetryManager>,
     pub process_mgr: Arc<ProcessManager>,
     pub speedtest: Arc<SpeedTestEngine>,
+    pub net_health: Arc<NetHealthMonitor>,
     pub windows_services: Arc<WindowsServiceManager>,
     pub service: ServiceClient,
     pub db: Database,
@@ -43,9 +107,11 @@ impl AppState {
         rules
     }
 
-    pub fn build_snapshot_payload(&self) -> TelemetrySnapshotPayload {
-        let exclusive_state = self.service.get_exclusive_mode_state();
-        let service_status = self.service.get_service_status();
+    pub async fn build_snapshot_payload(&self) -> TelemetrySnapshotPayload {
+        let (exclusive_state, service_status) = tokio::join!(
+            self.service.get_exclusive_mode_state(),
+            self.service.get_service_status(),
+        );
         let rules = self.cached_rules.read().clone();
         let blocked_paths: Vec<String> = rules
             .iter()
@@ -54,16 +120,21 @@ impl AppState {
             .collect();
 
         let etw_data = if service_status.is_running {
-            self.service.get_process_telemetry()
+            self.service.get_process_telemetry().await
         } else {
             None
         };
 
-        let snapshot = self.centralized_telemetry.get_snapshot_with_etw(
-            exclusive_state.target_exe_path.as_deref(),
-            &blocked_paths,
-            etw_data,
-        );
+        let telemetry_mgr = Arc::clone(&self.centralized_telemetry);
+        let target_path = exclusive_state.target_exe_path.clone();
+        let snapshot = tokio::task::spawn_blocking(move || {
+            telemetry_mgr.get_snapshot_with_etw(target_path.as_deref(), &blocked_paths, etw_data)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            self.centralized_telemetry
+                .get_snapshot(exclusive_state.target_exe_path.as_deref(), &[])
+        });
 
         TelemetrySnapshotPayload {
             stats: snapshot.global_stats,
@@ -106,7 +177,7 @@ impl AppState {
             "data_retention_days": parse_u64("data_retention_days", 30),
             "selected_adapter": get_str("selected_adapter", "Auto-detect active"),
             "notifications_enabled": parse_bool("notifications_enabled", true),
-            "theme": get_str("theme", "system"),
+            "theme": get_str("theme", "dark"),
             "fail_safe_timeout_seconds": parse_u64("fail_safe_timeout_seconds", 30),
             "exclusive_exemptions": exemptions,
         })
@@ -114,11 +185,13 @@ impl AppState {
 }
 
 #[tauri::command]
-pub fn get_telemetry_snapshot(state: State<'_, AppState>) -> TelemetrySnapshotPayload {
-    state.build_snapshot_payload()
+pub async fn get_telemetry_snapshot(
+    state: State<'_, AppState>,
+) -> Result<TelemetrySnapshotPayload, String> {
+    Ok(state.build_snapshot_payload().await)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn set_telemetry_subscription(
     state: State<'_, AppState>,
     subscribed: bool,
@@ -137,16 +210,20 @@ pub fn list_network_adapters(state: State<'_, AppState>) -> Vec<NetworkAdapterIn
 }
 
 #[tauri::command]
-pub fn get_global_network_stats(state: State<'_, AppState>) -> GlobalNetworkStats {
-    state.build_snapshot_payload().stats
+pub async fn get_global_network_stats(
+    state: State<'_, AppState>,
+) -> Result<GlobalNetworkStats, String> {
+    Ok(state.build_snapshot_payload().await.stats)
 }
 
 #[tauri::command]
-pub fn get_process_network_list(state: State<'_, AppState>) -> Vec<ProcessNetworkInfo> {
-    state.build_snapshot_payload().processes
+pub async fn get_process_network_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProcessNetworkInfo>, String> {
+    Ok(state.build_snapshot_payload().await.processes)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn terminate_process(
     state: State<'_, AppState>,
     pid: u32,
@@ -158,13 +235,14 @@ pub fn terminate_process(
         .terminate_process(pid, claimed_creation_time.unwrap_or(0))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn start_speed_test(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     custom_endpoint: Option<String>,
 ) -> Result<SpeedTestProgress, String> {
     let speedtest = Arc::clone(&state.speedtest);
-    speedtest.run_test(custom_endpoint).await
+    speedtest.run_test(custom_endpoint, Some(app)).await
 }
 
 #[tauri::command]
@@ -178,13 +256,28 @@ pub fn cancel_speed_test(state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
+pub async fn get_net_health(state: State<'_, AppState>) -> Result<NetHealthSnapshot, String> {
+    Ok(state.net_health.get_snapshot())
+}
+
+#[tauri::command]
+pub async fn run_net_health_probe(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<NetHealthSnapshot, String> {
+    let snapshot = state.net_health.run_probe().await;
+    let _ = app.emit("nethealth://update", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
 pub fn get_windows_services_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<WindowsServiceInfo>, String> {
     state.windows_services.list_services()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn start_windows_service(
     state: State<'_, AppState>,
     service_name: String,
@@ -193,7 +286,7 @@ pub fn start_windows_service(
     state.windows_services.start_service(&service_name)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn stop_windows_service(
     state: State<'_, AppState>,
     service_name: String,
@@ -202,7 +295,7 @@ pub fn stop_windows_service(
     state.windows_services.stop_service(&service_name)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn restart_windows_service(
     state: State<'_, AppState>,
     service_name: String,
@@ -212,12 +305,14 @@ pub fn restart_windows_service(
 }
 
 #[tauri::command]
-pub fn get_exclusive_mode_state(state: State<'_, AppState>) -> ExclusiveModeState {
-    state.service.get_exclusive_mode_state()
+pub async fn get_exclusive_mode_state(
+    state: State<'_, AppState>,
+) -> Result<ExclusiveModeState, String> {
+    Ok(state.service.get_exclusive_mode_state().await)
 }
 
-#[tauri::command]
-pub fn enable_exclusive_mode(
+#[tauri::command(rename_all = "snake_case")]
+pub async fn enable_exclusive_mode(
     state: State<'_, AppState>,
     target_pid: u32,
     target_creation_time: Option<u64>,
@@ -226,13 +321,16 @@ pub fn enable_exclusive_mode(
     exemptions: Option<Vec<String>>,
 ) -> Result<ExclusiveModeState, String> {
     require_admin_privileges("enable Exclusive Mode")?;
-    state.service.enable_exclusive_mode(
-        target_pid,
-        target_creation_time.unwrap_or(0),
-        &exe_path,
-        &app_name,
-        exemptions.unwrap_or_default(),
-    )
+    state
+        .service
+        .enable_exclusive_mode(
+            target_pid,
+            target_creation_time.unwrap_or(0),
+            &exe_path,
+            &app_name,
+            exemptions.unwrap_or_default(),
+        )
+        .await
 }
 
 #[tauri::command]
@@ -240,7 +338,7 @@ pub fn get_mica_active(state: State<'_, AppState>) -> bool {
     state.mica_active.load(Ordering::SeqCst)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn set_app_theme(app: tauri::AppHandle, theme: String) -> bool {
     use tauri::{Manager, Theme};
     if let Some(window) = app.get_webview_window("main") {
@@ -255,9 +353,11 @@ pub fn set_app_theme(app: tauri::AppHandle, theme: String) -> bool {
 }
 
 #[tauri::command]
-pub fn disable_exclusive_mode(state: State<'_, AppState>) -> Result<ExclusiveModeState, String> {
+pub async fn disable_exclusive_mode(
+    state: State<'_, AppState>,
+) -> Result<ExclusiveModeState, String> {
     require_admin_privileges("disable Exclusive Mode")?;
-    state.service.disable_exclusive_mode()
+    state.service.disable_exclusive_mode().await
 }
 
 #[tauri::command]
@@ -265,46 +365,73 @@ pub fn get_rules(state: State<'_, AppState>) -> Vec<NetworkRule> {
     state.cached_rules.read().clone()
 }
 
-#[tauri::command]
-pub fn save_rule(state: State<'_, AppState>, rule: NetworkRule) -> Result<NetworkRule, String> {
-    if rule.enabled && rule.rule_type == RuleType::Block {
-        require_admin_privileges("enforce application firewall blocks")?;
-        let _ = state
-            .service
-            .block_application(&rule.executable_path, &rule.app_name);
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_rule(
+    state: State<'_, AppState>,
+    rule: NetworkRule,
+) -> Result<NetworkRule, String> {
+    if rule.rule_type == RuleType::Block {
+        if rule.enabled {
+            require_admin_privileges("enforce application firewall blocks")?;
+            state
+                .service
+                .block_application(rule.executable_path.clone(), rule.app_name.clone())
+                .await?;
+        } else {
+            let service_online = state.service.get_service_status().await.is_running;
+            if service_online {
+                require_admin_privileges("disable an active application firewall block")?;
+                state
+                    .service
+                    .remove_rule_with_id(rule.id.clone(), rule.executable_path.clone())
+                    .await?;
+            }
+        }
     }
+
     state.db.save_rule(&rule).map_err(|e| e.to_string())?;
     state.refresh_rules_cache();
     Ok(rule)
 }
 
-#[tauri::command]
-pub fn delete_rule(
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_rule(
     state: State<'_, AppState>,
     rule_id: String,
-    _exe_path: String,
+    exe_path: String,
 ) -> Result<bool, String> {
+    if !exe_path.trim().is_empty() && state.service.get_service_status().await.is_running {
+        require_admin_privileges("remove active WFP firewall rules")?;
+        state
+            .service
+            .remove_rule_with_id(rule_id.clone(), exe_path)
+            .await?;
+    }
     let deleted = state.db.delete_rule(&rule_id).map_err(|e| e.to_string())?;
     state.refresh_rules_cache();
     Ok(deleted)
 }
 
 #[tauri::command]
-pub fn emergency_restore(state: State<'_, AppState>) -> Result<bool, String> {
+pub async fn emergency_restore(state: State<'_, AppState>) -> Result<bool, String> {
     require_admin_privileges("execute Emergency Restore")?;
-    state.service.emergency_restore();
+    state.service.emergency_restore().await?;
     Ok(true)
 }
 
 #[tauri::command]
-pub fn get_service_status(state: State<'_, AppState>) -> ServiceStatus {
-    state.service.get_service_status()
+pub async fn get_service_status(state: State<'_, AppState>) -> Result<ServiceStatus, String> {
+    Ok(state.service.get_service_status().await)
 }
 
 #[tauri::command]
-pub fn start_bandwidthx_service(state: State<'_, AppState>) -> Result<bool, String> {
-    require_admin_privileges("start the BandwidthX Service")?;
-    state.windows_services.start_service("BandwidthX")
+pub async fn start_bandwidthx_service(state: State<'_, AppState>) -> Result<bool, String> {
+    install_or_start_bandwidthx_service(&state.service).await
+}
+
+#[tauri::command]
+pub async fn install_or_start_service(state: State<'_, AppState>) -> Result<bool, String> {
+    install_or_start_bandwidthx_service(&state.service).await
 }
 
 #[tauri::command]
@@ -344,7 +471,7 @@ pub fn relaunch_elevated(app: tauri::AppHandle) -> Result<bool, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn get_analytics(
     state: State<'_, AppState>,
     range: String,
@@ -352,9 +479,19 @@ pub fn get_analytics(
     state.db.get_analytics(&range).map_err(|e| e.to_string())
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub fn export_analytics_csv(state: State<'_, AppState>, range: String) -> Result<String, String> {
+    state
+        .db
+        .export_csv_for_range(&range)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-pub fn export_analytics_csv(state: State<'_, AppState>, _range: String) -> Result<String, String> {
-    state.db.export_csv().map_err(|e| e.to_string())
+pub async fn reset_database(state: State<'_, AppState>) -> Result<bool, String> {
+    // Discard buffered in-memory deltas so cleared logs aren't re-flushed on the next 60s tick
+    let _ = state.centralized_telemetry.drain_pending_analytics();
+    state.db.reset_database().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -362,7 +499,7 @@ pub fn get_settings(state: State<'_, AppState>) -> serde_json::Value {
     state.read_settings_json()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) -> bool {
     let Some(obj) = settings.as_object() else {
         return false;
@@ -388,6 +525,19 @@ pub fn save_settings(state: State<'_, AppState>, settings: serde_json::Value) ->
         state
             .monitoring_interval_ms
             .store(clamped, Ordering::SeqCst);
+        state
+            .centralized_telemetry
+            .set_monitoring_interval_ms(clamped);
+    }
+    if let Some(start_with_win) = obj.get("start_with_windows").and_then(|v| v.as_bool()) {
+        if let Err(e) = apply_start_with_windows(start_with_win) {
+            log::warn!("Failed to update HKCU Run startup registry key: {}", e);
+        }
+    }
+    if let Some(retention) = obj.get("data_retention_days").and_then(|v| v.as_u64()) {
+        let _ = state
+            .db
+            .prune_old_analytics(retention.clamp(1, 3650) as u32);
     }
     true
 }

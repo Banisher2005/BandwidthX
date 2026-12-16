@@ -1,14 +1,20 @@
 use bandwidthx_common::{GlobalNetworkStats, NetworkAdapterInfo};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetBestInterface, GetExtendedTcpTable, GetExtendedUdpTable, GetIfTable2,
     GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, SetPerTcp6ConnectionEStats,
-    SetPerTcpConnectionEStats, SetTcpEntry, MIB_IF_TABLE2, MIB_TCP6ROW, MIB_TCPROW_LH,
-    TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    SetPerTcpConnectionEStats, SetTcpEntry, TCP_ESTATS_DATA_ROD_v0, TCP_ESTATS_DATA_RW_v0,
+    TcpConnectionEstatsData, MIB_IF_TABLE2, MIB_TCP6ROW, MIB_TCPROW_LH, TCP_TABLE_OWNER_PID_ALL,
+    UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+
+const TABLE_RETRY_ATTEMPTS: usize = 3;
+const TABLE_BUFFER_PADDING: usize = 4096;
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub enum SocketTelemetryKey {
@@ -45,6 +51,8 @@ pub struct NetworkTelemetryEngine {
     socket_estats_cache: Mutex<HashMap<SocketTelemetryKey, (u64, u64, Instant)>>,
     // Measured traffic per PID from EStats
     measured_pid_traffic: Mutex<HashMap<u32, PidTrafficSample>>,
+    // Tracks whether SetPerTcp*ConnectionEStats consistently failed with ERROR_ACCESS_DENIED (5)
+    estats_access_denied: AtomicBool,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -104,19 +112,84 @@ struct MIB_UDP6ROW_OWNER_PID_RAW {
     owning_pid: u32,
 }
 
-#[repr(C)]
-struct TCP_ESTATS_DATA_ROD_v0 {
-    data_bytes_out: u64,
-    data_bytes_in: u64,
-    segs_out: u64,
-    segs_in: u64,
-    soft_errors: u32,
-    soft_error_reason: u32,
+/// Fetches a Windows Extended TCP Table (`TCP_TABLE_OWNER_PID_ALL`) with retry + buffer padding
+/// on `ERROR_INSUFFICIENT_BUFFER` (122).
+unsafe fn fetch_extended_tcp_table(address_family: u32) -> Option<Vec<u8>> {
+    let mut size: u32 = 0;
+    let _ = GetExtendedTcpTable(
+        std::ptr::null_mut(),
+        &mut size,
+        0,
+        address_family,
+        TCP_TABLE_OWNER_PID_ALL,
+        0,
+    );
+    if size == 0 {
+        return None;
+    }
+
+    for _ in 0..TABLE_RETRY_ATTEMPTS {
+        let alloc_size = (size as usize).saturating_add(TABLE_BUFFER_PADDING);
+        let mut buffer = vec![0u8; alloc_size];
+        let mut req_size = alloc_size as u32;
+        let ret = GetExtendedTcpTable(
+            buffer.as_mut_ptr() as *mut _,
+            &mut req_size,
+            0,
+            address_family,
+            TCP_TABLE_OWNER_PID_ALL,
+            0,
+        );
+        if ret == 0 {
+            return Some(buffer);
+        }
+        if ret == ERROR_INSUFFICIENT_BUFFER {
+            size = req_size.max(size.saturating_add(TABLE_BUFFER_PADDING as u32));
+            continue;
+        }
+        return None;
+    }
+    None
 }
 
-#[repr(C)]
-struct TCP_ESTATS_DATA_RW_v0 {
-    enable_collection: u8,
+/// Fetches a Windows Extended UDP Table (`UDP_TABLE_OWNER_PID`) with retry + buffer padding
+/// on `ERROR_INSUFFICIENT_BUFFER` (122).
+unsafe fn fetch_extended_udp_table(address_family: u32) -> Option<Vec<u8>> {
+    let mut size: u32 = 0;
+    let _ = GetExtendedUdpTable(
+        std::ptr::null_mut(),
+        &mut size,
+        0,
+        address_family,
+        UDP_TABLE_OWNER_PID,
+        0,
+    );
+    if size == 0 {
+        return None;
+    }
+
+    for _ in 0..TABLE_RETRY_ATTEMPTS {
+        let alloc_size = (size as usize).saturating_add(TABLE_BUFFER_PADDING);
+        let mut buffer = vec![0u8; alloc_size];
+        let mut req_size = alloc_size as u32;
+        let ret = GetExtendedUdpTable(
+            buffer.as_mut_ptr() as *mut _,
+            &mut req_size,
+            0,
+            address_family,
+            UDP_TABLE_OWNER_PID,
+            0,
+        );
+        if ret == 0 {
+            return Some(buffer);
+        }
+        if ret == ERROR_INSUFFICIENT_BUFFER {
+            size = req_size.max(size.saturating_add(TABLE_BUFFER_PADDING as u32));
+            continue;
+        }
+        return None;
+    }
+    None
 }
 
 /// Computes rate in bytes/sec from monotonic counter deltas.
@@ -234,7 +307,14 @@ impl NetworkTelemetryEngine {
             }),
             socket_estats_cache: Mutex::new(HashMap::new()),
             measured_pid_traffic: Mutex::new(HashMap::new()),
+            estats_access_denied: AtomicBool::new(false),
         }
+    }
+
+    /// Returns `true` when TCP EStats failed with `ERROR_ACCESS_DENIED` (5) across sockets
+    /// (typically because the app is not elevated and the BandwidthX Service is offline).
+    pub fn estats_requires_admin(&self) -> bool {
+        self.estats_access_denied.load(Ordering::SeqCst)
     }
 
     pub fn set_selected_adapter(&self, adapter: &str) {
@@ -379,6 +459,19 @@ impl NetworkTelemetryEngine {
         HashMap<u32, Vec<SocketInfo>>,
         HashMap<u32, PidTrafficSample>,
     ) {
+        self.poll_telemetry_pass_with_options(true)
+    }
+
+    /// Queries global interface throughput, all sockets, and optionally TCP EStats.
+    /// Pass `include_estats = false` when kernel ETW per-PID counters are active to avoid redundant table scans.
+    pub fn poll_telemetry_pass_with_options(
+        &self,
+        include_estats: bool,
+    ) -> (
+        GlobalNetworkStats,
+        HashMap<u32, Vec<SocketInfo>>,
+        HashMap<u32, PidTrafficSample>,
+    ) {
         let rows = Self::read_if_table_rows();
         let preference = self.selected_adapter.lock().clone();
         let selected = Self::choose_active_adapter(&rows, &preference);
@@ -460,8 +553,12 @@ impl NetworkTelemetryEngine {
             .filter(|s| s.protocol == "TCP")
             .count();
 
-        // Query actual per-process traffic via TCP EStats
-        let (app_down, app_up, pid_samples) = self.sample_estats_traffic();
+        // Only query TCP EStats when ETW per-PID telemetry is not active
+        let (app_down, app_up, pid_samples) = if include_estats {
+            self.sample_estats_traffic()
+        } else {
+            (0, 0, HashMap::new())
+        };
 
         let stats = GlobalNetworkStats {
             download_speed_bps: down_bps,
@@ -516,192 +613,188 @@ impl NetworkTelemetryEngine {
         }
     }
 
-    /// Queries TCP EStats on active IPv4 and IPv6 connections and aggregates genuine bytes by PID
+    /// Queries TCP EStats on active IPv4 and IPv6 connections using official `TcpConnectionEstatsData`
+    /// and `TCP_ESTATS_DATA_ROD_v0`, aggregating genuine bytes by PID.
     fn sample_estats_traffic(&self) -> (u64, u64, HashMap<u32, PidTrafficSample>) {
         let now = Instant::now();
         let mut pid_traffic: HashMap<u32, PidTrafficSample> = HashMap::new();
         let mut active_keys: HashSet<SocketTelemetryKey> = HashSet::new();
         let mut cache = self.socket_estats_cache.lock();
 
+        let mut set_denied_count = 0usize;
+        let mut set_ok_count = 0usize;
+
         unsafe {
             // 1. IPv4 TCP EStats sampling
-            let mut size4 = 0u32;
-            let _ = GetExtendedTcpTable(
-                std::ptr::null_mut(),
-                &mut size4,
-                0,
-                AF_INET as u32,
-                TCP_TABLE_OWNER_PID_ALL,
-                0,
-            );
+            if let Some(buffer4) = fetch_extended_tcp_table(AF_INET as u32) {
+                let num_entries = *(buffer4.as_ptr() as *const u32) as usize;
+                let max_possible = (buffer4.len().saturating_sub(std::mem::size_of::<u32>()))
+                    / std::mem::size_of::<MIB_TCPROW_OWNER_PID_RAW>();
+                let safe_count = num_entries.min(max_possible);
+                let table_ptr = buffer4.as_ptr().add(std::mem::size_of::<u32>())
+                    as *const MIB_TCPROW_OWNER_PID_RAW;
+                let rows = std::slice::from_raw_parts(table_ptr, safe_count);
 
-            if size4 > 0 {
-                let mut buffer4 = vec![0u8; size4 as usize];
-                if GetExtendedTcpTable(
-                    buffer4.as_mut_ptr() as *mut _,
-                    &mut size4,
-                    0,
-                    AF_INET as u32,
-                    TCP_TABLE_OWNER_PID_ALL,
-                    0,
-                ) == 0
-                {
-                    let num_entries = *(buffer4.as_ptr() as *const u32) as usize;
-                    let table_ptr = buffer4.as_ptr().add(std::mem::size_of::<u32>())
-                        as *const MIB_TCPROW_OWNER_PID_RAW;
-                    let rows = std::slice::from_raw_parts(table_ptr, num_entries);
+                for row in rows {
+                    if row.state == 5 {
+                        let key = SocketTelemetryKey::V4 {
+                            local_addr: row.local_addr,
+                            local_port: row.local_port,
+                            remote_addr: row.remote_addr,
+                            remote_port: row.remote_port,
+                        };
+                        active_keys.insert(key.clone());
 
-                    for row in rows {
-                        if row.state == 5 {
-                            let key = SocketTelemetryKey::V4 {
-                                local_addr: row.local_addr,
-                                local_port: row.local_port,
-                                remote_addr: row.remote_addr,
-                                remote_port: row.remote_port,
+                        let mut mib_row: MIB_TCPROW_LH = std::mem::zeroed();
+                        mib_row.Anonymous.dwState = row.state;
+                        mib_row.dwLocalAddr = row.local_addr;
+                        mib_row.dwLocalPort = row.local_port;
+                        mib_row.dwRemoteAddr = row.remote_addr;
+                        mib_row.dwRemotePort = row.remote_port;
+
+                        // Enable EStats collection on newly observed established sockets
+                        let mut enable_ok = true;
+                        if !cache.contains_key(&key) {
+                            let mut rw = TCP_ESTATS_DATA_RW_v0 {
+                                EnableCollection: 1,
                             };
-                            active_keys.insert(key.clone());
-
-                            let mut mib_row: MIB_TCPROW_LH = std::mem::zeroed();
-                            mib_row.Anonymous.dwState = row.state;
-                            mib_row.dwLocalAddr = row.local_addr;
-                            mib_row.dwLocalPort = row.local_port;
-                            mib_row.dwRemoteAddr = row.remote_addr;
-                            mib_row.dwRemotePort = row.remote_port;
-
-                            // Enable EStats only when socket is new to cache
-                            if !cache.contains_key(&key) {
-                                let mut rw = TCP_ESTATS_DATA_RW_v0 {
-                                    enable_collection: 1,
-                                };
-                                let _ = SetPerTcpConnectionEStats(
-                                    &mib_row,
-                                    0,
-                                    &mut rw as *mut _ as *mut u8,
-                                    0,
-                                    std::mem::size_of::<TCP_ESTATS_DATA_RW_v0>() as u32,
-                                    0,
-                                );
-                            }
-
-                            let mut rod: TCP_ESTATS_DATA_ROD_v0 = std::mem::zeroed();
-                            if GetPerTcpConnectionEStats(
+                            let set_res = SetPerTcpConnectionEStats(
                                 &mib_row,
+                                TcpConnectionEstatsData,
+                                &mut rw as *mut _ as *mut u8,
                                 0,
-                                std::ptr::null_mut(),
+                                std::mem::size_of::<TCP_ESTATS_DATA_RW_v0>() as u32,
                                 0,
-                                0,
-                                std::ptr::null_mut(),
-                                0,
-                                0,
-                                &mut rod as *mut _ as *mut u8,
-                                0,
-                                std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() as u32,
-                            ) == 0
-                            {
-                                Self::accumulate_estats_delta(
-                                    &mut cache,
-                                    &mut pid_traffic,
-                                    key,
-                                    row.owning_pid,
-                                    rod.data_bytes_in,
-                                    rod.data_bytes_out,
-                                    now,
-                                );
+                            );
+                            if set_res == 0 {
+                                set_ok_count += 1;
+                            } else if set_res == ERROR_ACCESS_DENIED {
+                                set_denied_count += 1;
+                                enable_ok = false;
                             }
+                        }
+
+                        if !enable_ok {
+                            continue;
+                        }
+
+                        let mut rod: TCP_ESTATS_DATA_ROD_v0 = std::mem::zeroed();
+                        if GetPerTcpConnectionEStats(
+                            &mib_row,
+                            TcpConnectionEstatsData,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            &mut rod as *mut _ as *mut u8,
+                            0,
+                            std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() as u32,
+                        ) == 0
+                        {
+                            Self::accumulate_estats_delta(
+                                &mut cache,
+                                &mut pid_traffic,
+                                key,
+                                row.owning_pid,
+                                rod.DataBytesIn,
+                                rod.DataBytesOut,
+                                now,
+                            );
                         }
                     }
                 }
             }
 
             // 2. IPv6 TCP EStats sampling
-            let mut size6 = 0u32;
-            let _ = GetExtendedTcpTable(
-                std::ptr::null_mut(),
-                &mut size6,
-                0,
-                AF_INET6 as u32,
-                TCP_TABLE_OWNER_PID_ALL,
-                0,
-            );
+            if let Some(buffer6) = fetch_extended_tcp_table(AF_INET6 as u32) {
+                let num_entries6 = *(buffer6.as_ptr() as *const u32) as usize;
+                let max_possible = (buffer6.len().saturating_sub(std::mem::size_of::<u32>()))
+                    / std::mem::size_of::<MIB_TCP6ROW_OWNER_PID_RAW>();
+                let safe_count = num_entries6.min(max_possible);
+                let table_ptr6 = buffer6.as_ptr().add(std::mem::size_of::<u32>())
+                    as *const MIB_TCP6ROW_OWNER_PID_RAW;
+                let rows6 = std::slice::from_raw_parts(table_ptr6, safe_count);
 
-            if size6 > 0 {
-                let mut buffer6 = vec![0u8; size6 as usize];
-                if GetExtendedTcpTable(
-                    buffer6.as_mut_ptr() as *mut _,
-                    &mut size6,
-                    0,
-                    AF_INET6 as u32,
-                    TCP_TABLE_OWNER_PID_ALL,
-                    0,
-                ) == 0
-                {
-                    let num_entries6 = *(buffer6.as_ptr() as *const u32) as usize;
-                    let table_ptr6 = buffer6.as_ptr().add(std::mem::size_of::<u32>())
-                        as *const MIB_TCP6ROW_OWNER_PID_RAW;
-                    let rows6 = std::slice::from_raw_parts(table_ptr6, num_entries6);
+                for row in rows6 {
+                    if row.state == 5 {
+                        let key = SocketTelemetryKey::V6 {
+                            local_addr: row.local_addr,
+                            local_port: row.local_port,
+                            remote_addr: row.remote_addr,
+                            remote_port: row.remote_port,
+                        };
+                        active_keys.insert(key.clone());
 
-                    for row in rows6 {
-                        if row.state == 5 {
-                            let key = SocketTelemetryKey::V6 {
-                                local_addr: row.local_addr,
-                                local_port: row.local_port,
-                                remote_addr: row.remote_addr,
-                                remote_port: row.remote_port,
+                        let mut mib_row6: MIB_TCP6ROW = std::mem::zeroed();
+                        mib_row6.State = row.state as i32;
+                        mib_row6.LocalAddr.u.Byte = row.local_addr;
+                        mib_row6.dwLocalScopeId = row.local_scope_id;
+                        mib_row6.dwLocalPort = row.local_port;
+                        mib_row6.RemoteAddr.u.Byte = row.remote_addr;
+                        mib_row6.dwRemoteScopeId = row.remote_scope_id;
+                        mib_row6.dwRemotePort = row.remote_port;
+
+                        let mut enable_ok = true;
+                        if !cache.contains_key(&key) {
+                            let mut rw = TCP_ESTATS_DATA_RW_v0 {
+                                EnableCollection: 1,
                             };
-                            active_keys.insert(key.clone());
-
-                            let mut mib_row6: MIB_TCP6ROW = std::mem::zeroed();
-                            mib_row6.State = row.state as i32;
-                            mib_row6.LocalAddr.u.Byte = row.local_addr;
-                            mib_row6.dwLocalScopeId = row.local_scope_id;
-                            mib_row6.dwLocalPort = row.local_port;
-                            mib_row6.RemoteAddr.u.Byte = row.remote_addr;
-                            mib_row6.dwRemoteScopeId = row.remote_scope_id;
-                            mib_row6.dwRemotePort = row.remote_port;
-
-                            if !cache.contains_key(&key) {
-                                let mut rw = TCP_ESTATS_DATA_RW_v0 {
-                                    enable_collection: 1,
-                                };
-                                let _ = SetPerTcp6ConnectionEStats(
-                                    &mib_row6,
-                                    0,
-                                    &mut rw as *mut _ as *mut u8,
-                                    0,
-                                    std::mem::size_of::<TCP_ESTATS_DATA_RW_v0>() as u32,
-                                    0,
-                                );
-                            }
-
-                            let mut rod: TCP_ESTATS_DATA_ROD_v0 = std::mem::zeroed();
-                            if GetPerTcp6ConnectionEStats(
+                            let set_res = SetPerTcp6ConnectionEStats(
                                 &mib_row6,
+                                TcpConnectionEstatsData,
+                                &mut rw as *mut _ as *mut u8,
                                 0,
-                                std::ptr::null_mut(),
+                                std::mem::size_of::<TCP_ESTATS_DATA_RW_v0>() as u32,
                                 0,
-                                0,
-                                std::ptr::null_mut(),
-                                0,
-                                0,
-                                &mut rod as *mut _ as *mut u8,
-                                0,
-                                std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() as u32,
-                            ) == 0
-                            {
-                                Self::accumulate_estats_delta(
-                                    &mut cache,
-                                    &mut pid_traffic,
-                                    key,
-                                    row.owning_pid,
-                                    rod.data_bytes_in,
-                                    rod.data_bytes_out,
-                                    now,
-                                );
+                            );
+                            if set_res == 0 {
+                                set_ok_count += 1;
+                            } else if set_res == ERROR_ACCESS_DENIED {
+                                set_denied_count += 1;
+                                enable_ok = false;
                             }
+                        }
+
+                        if !enable_ok {
+                            continue;
+                        }
+
+                        let mut rod: TCP_ESTATS_DATA_ROD_v0 = std::mem::zeroed();
+                        if GetPerTcp6ConnectionEStats(
+                            &mib_row6,
+                            TcpConnectionEstatsData,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            &mut rod as *mut _ as *mut u8,
+                            0,
+                            std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() as u32,
+                        ) == 0
+                        {
+                            Self::accumulate_estats_delta(
+                                &mut cache,
+                                &mut pid_traffic,
+                                key,
+                                row.owning_pid,
+                                rod.DataBytesIn,
+                                rod.DataBytesOut,
+                                now,
+                            );
                         }
                     }
                 }
             }
+        }
+
+        if set_denied_count > 0 && set_ok_count == 0 && cache.is_empty() {
+            self.estats_access_denied.store(true, Ordering::SeqCst);
+        } else if set_ok_count > 0 || !cache.is_empty() {
+            self.estats_access_denied.store(false, Ordering::SeqCst);
         }
 
         // Socket Lifetime Management: Evict sockets that are no longer active or older than 5s
@@ -728,7 +821,8 @@ impl NetworkTelemetryEngine {
             .collect()
     }
 
-    /// Forcefully terminates an established TCP connection via SetTcpEntry (MIB_TCP_STATE_DELETE_TCB)
+    /// Forcefully terminates an established TCP connection via SetTcpEntry (MIB_TCP_STATE_DELETE_TCB).
+    /// Ports are encoded in network byte order inside the lower 16 bits of the 32-bit MIB field.
     pub fn terminate_tcp_connection(
         local_addr: u32,
         local_port: u16,
@@ -739,9 +833,9 @@ impl NetworkTelemetryEngine {
             let mut row: MIB_TCPROW_LH = std::mem::zeroed();
             row.Anonymous.dwState = 12; // MIB_TCP_STATE_DELETE_TCB
             row.dwLocalAddr = local_addr;
-            row.dwLocalPort = (local_port as u32).to_be();
+            row.dwLocalPort = (local_port.to_be()) as u32;
             row.dwRemoteAddr = remote_addr;
-            row.dwRemotePort = (remote_port as u32).to_be();
+            row.dwRemotePort = (remote_port.to_be()) as u32;
 
             SetTcpEntry(&row) == 0
         }
@@ -753,160 +847,88 @@ impl NetworkTelemetryEngine {
 
         unsafe {
             // 1. IPv4 TCP Table
-            let mut size: u32 = 0;
-            let _ = GetExtendedTcpTable(
-                std::ptr::null_mut(),
-                &mut size,
-                0,
-                AF_INET as u32,
-                TCP_TABLE_OWNER_PID_ALL,
-                0,
-            );
-            if size > 0 {
-                let mut buffer = vec![0u8; size as usize];
-                if GetExtendedTcpTable(
-                    buffer.as_mut_ptr() as *mut _,
-                    &mut size,
-                    0,
-                    AF_INET as u32,
-                    TCP_TABLE_OWNER_PID_ALL,
-                    0,
-                ) == 0
-                {
-                    let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
-                        as *const MIB_TCPROW_OWNER_PID_RAW;
-                    for row in std::slice::from_raw_parts(table, num) {
-                        let state = parse_tcp_state(row.state);
-                        map.entry(row.owning_pid).or_default().push(SocketInfo {
-                            pid: row.owning_pid,
-                            protocol: "TCP",
-                            is_ipv6: false,
-                            local_port: u16::from_be(row.local_port as u16),
-                            remote_port: u16::from_be(row.remote_port as u16),
-                            state: state.to_string(),
-                            raw_local_addr: row.local_addr,
-                            raw_remote_addr: row.remote_addr,
-                        });
-                    }
+            if let Some(buffer) = fetch_extended_tcp_table(AF_INET as u32) {
+                let num = *(buffer.as_ptr() as *const u32) as usize;
+                let max_possible = (buffer.len().saturating_sub(std::mem::size_of::<u32>()))
+                    / std::mem::size_of::<MIB_TCPROW_OWNER_PID_RAW>();
+                let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                    as *const MIB_TCPROW_OWNER_PID_RAW;
+                for row in std::slice::from_raw_parts(table, num.min(max_possible)) {
+                    let state = parse_tcp_state(row.state);
+                    map.entry(row.owning_pid).or_default().push(SocketInfo {
+                        pid: row.owning_pid,
+                        protocol: "TCP",
+                        is_ipv6: false,
+                        local_port: u16::from_be(row.local_port as u16),
+                        remote_port: u16::from_be(row.remote_port as u16),
+                        state: state.to_string(),
+                        raw_local_addr: row.local_addr,
+                        raw_remote_addr: row.remote_addr,
+                    });
                 }
             }
 
             // 2. IPv6 TCP Table
-            let mut size: u32 = 0;
-            let _ = GetExtendedTcpTable(
-                std::ptr::null_mut(),
-                &mut size,
-                0,
-                AF_INET6 as u32,
-                TCP_TABLE_OWNER_PID_ALL,
-                0,
-            );
-            if size > 0 {
-                let mut buffer = vec![0u8; size as usize];
-                if GetExtendedTcpTable(
-                    buffer.as_mut_ptr() as *mut _,
-                    &mut size,
-                    0,
-                    AF_INET6 as u32,
-                    TCP_TABLE_OWNER_PID_ALL,
-                    0,
-                ) == 0
-                {
-                    let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
-                        as *const MIB_TCP6ROW_OWNER_PID_RAW;
-                    for row in std::slice::from_raw_parts(table, num) {
-                        let state = parse_tcp_state(row.state);
-                        map.entry(row.owning_pid).or_default().push(SocketInfo {
-                            pid: row.owning_pid,
-                            protocol: "TCP",
-                            is_ipv6: true,
-                            local_port: u16::from_be(row.local_port as u16),
-                            remote_port: u16::from_be(row.remote_port as u16),
-                            state: state.to_string(),
-                            raw_local_addr: 0,
-                            raw_remote_addr: 0,
-                        });
-                    }
+            if let Some(buffer) = fetch_extended_tcp_table(AF_INET6 as u32) {
+                let num = *(buffer.as_ptr() as *const u32) as usize;
+                let max_possible = (buffer.len().saturating_sub(std::mem::size_of::<u32>()))
+                    / std::mem::size_of::<MIB_TCP6ROW_OWNER_PID_RAW>();
+                let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                    as *const MIB_TCP6ROW_OWNER_PID_RAW;
+                for row in std::slice::from_raw_parts(table, num.min(max_possible)) {
+                    let state = parse_tcp_state(row.state);
+                    map.entry(row.owning_pid).or_default().push(SocketInfo {
+                        pid: row.owning_pid,
+                        protocol: "TCP",
+                        is_ipv6: true,
+                        local_port: u16::from_be(row.local_port as u16),
+                        remote_port: u16::from_be(row.remote_port as u16),
+                        state: state.to_string(),
+                        raw_local_addr: 0,
+                        raw_remote_addr: 0,
+                    });
                 }
             }
 
             // 3. IPv4 UDP Table
-            let mut size: u32 = 0;
-            let _ = GetExtendedUdpTable(
-                std::ptr::null_mut(),
-                &mut size,
-                0,
-                AF_INET as u32,
-                UDP_TABLE_OWNER_PID,
-                0,
-            );
-            if size > 0 {
-                let mut buffer = vec![0u8; size as usize];
-                if GetExtendedUdpTable(
-                    buffer.as_mut_ptr() as *mut _,
-                    &mut size,
-                    0,
-                    AF_INET as u32,
-                    UDP_TABLE_OWNER_PID,
-                    0,
-                ) == 0
-                {
-                    let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
-                        as *const MIB_UDPROW_OWNER_PID_RAW;
-                    for row in std::slice::from_raw_parts(table, num) {
-                        map.entry(row.owning_pid).or_default().push(SocketInfo {
-                            pid: row.owning_pid,
-                            protocol: "UDP",
-                            is_ipv6: false,
-                            local_port: u16::from_be(row.local_port as u16),
-                            remote_port: 0,
-                            state: "LISTENING".to_string(),
-                            raw_local_addr: row.local_addr,
-                            raw_remote_addr: 0,
-                        });
-                    }
+            if let Some(buffer) = fetch_extended_udp_table(AF_INET as u32) {
+                let num = *(buffer.as_ptr() as *const u32) as usize;
+                let max_possible = (buffer.len().saturating_sub(std::mem::size_of::<u32>()))
+                    / std::mem::size_of::<MIB_UDPROW_OWNER_PID_RAW>();
+                let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                    as *const MIB_UDPROW_OWNER_PID_RAW;
+                for row in std::slice::from_raw_parts(table, num.min(max_possible)) {
+                    map.entry(row.owning_pid).or_default().push(SocketInfo {
+                        pid: row.owning_pid,
+                        protocol: "UDP",
+                        is_ipv6: false,
+                        local_port: u16::from_be(row.local_port as u16),
+                        remote_port: 0,
+                        state: "LISTENING".to_string(),
+                        raw_local_addr: row.local_addr,
+                        raw_remote_addr: 0,
+                    });
                 }
             }
 
             // 4. IPv6 UDP Table
-            let mut size: u32 = 0;
-            let _ = GetExtendedUdpTable(
-                std::ptr::null_mut(),
-                &mut size,
-                0,
-                AF_INET6 as u32,
-                UDP_TABLE_OWNER_PID,
-                0,
-            );
-            if size > 0 {
-                let mut buffer = vec![0u8; size as usize];
-                if GetExtendedUdpTable(
-                    buffer.as_mut_ptr() as *mut _,
-                    &mut size,
-                    0,
-                    AF_INET6 as u32,
-                    UDP_TABLE_OWNER_PID,
-                    0,
-                ) == 0
-                {
-                    let num = *(buffer.as_ptr() as *const u32) as usize;
-                    let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
-                        as *const MIB_UDP6ROW_OWNER_PID_RAW;
-                    for row in std::slice::from_raw_parts(table, num) {
-                        map.entry(row.owning_pid).or_default().push(SocketInfo {
-                            pid: row.owning_pid,
-                            protocol: "UDP",
-                            is_ipv6: true,
-                            local_port: u16::from_be(row.local_port as u16),
-                            remote_port: 0,
-                            state: "LISTENING".to_string(),
-                            raw_local_addr: 0,
-                            raw_remote_addr: 0,
-                        });
-                    }
+            if let Some(buffer) = fetch_extended_udp_table(AF_INET6 as u32) {
+                let num = *(buffer.as_ptr() as *const u32) as usize;
+                let max_possible = (buffer.len().saturating_sub(std::mem::size_of::<u32>()))
+                    / std::mem::size_of::<MIB_UDP6ROW_OWNER_PID_RAW>();
+                let table = buffer.as_ptr().add(std::mem::size_of::<u32>())
+                    as *const MIB_UDP6ROW_OWNER_PID_RAW;
+                for row in std::slice::from_raw_parts(table, num.min(max_possible)) {
+                    map.entry(row.owning_pid).or_default().push(SocketInfo {
+                        pid: row.owning_pid,
+                        protocol: "UDP",
+                        is_ipv6: true,
+                        local_port: u16::from_be(row.local_port as u16),
+                        remote_port: 0,
+                        state: "LISTENING".to_string(),
+                        raw_local_addr: 0,
+                        raw_remote_addr: 0,
+                    });
                 }
             }
         }
@@ -964,6 +986,20 @@ mod tests {
     fn test_compute_ema_smoothing() {
         assert_eq!(compute_ema(1000.0, 2000, 0.3), 1300);
         assert_eq!(compute_ema(0.0, 1000, 0.3), 300);
+    }
+
+    #[test]
+    fn test_tcp_port_network_byte_order_encoding() {
+        let port: u16 = 443;
+        let encoded = (port.to_be()) as u32;
+        assert_eq!(u16::from_be(encoded as u16), 443);
+        assert_eq!(encoded >> 16, 0);
+    }
+
+    #[test]
+    fn test_estats_struct_size_matches_win32_spec() {
+        assert_eq!(TcpConnectionEstatsData, 1);
+        assert!(std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() >= 96);
     }
 
     #[test]

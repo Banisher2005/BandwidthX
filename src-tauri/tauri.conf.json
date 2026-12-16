@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "BandwidthX",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "mainBinaryName": "BandwidthX",
   "identifier": "com.bandwidthx.desktop",
   "build": {
@@ -15,12 +15,13 @@
       "title": "BandwidthX",
       "width": 1360,
       "height": 860,
-      "minWidth": 1120,
-      "minHeight": 720,
+      "minWidth": 1080,
+      "minHeight": 700,
       "resizable": true,
       "fullscreen": false,
       "center": true,
-      "transparent": true
+      "transparent": false,
+      "backgroundColor": "#090607"
     }],
     "security": { "csp": null }
   },

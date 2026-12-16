@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <!-- Deep obsidian-crimson squircle base -->
+    <linearGradient id="bg-grad" x1="160" y1="48" x2="864" y2="976" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#220A0F"/>
+      <stop offset="45%" stop-color="#100507"/>
+      <stop offset="100%" stop-color="#070203"/>
+    </linearGradient>
+
+    <!-- Radial crimson furnace glow behind emblem -->
+    <radialGradient id="core-glow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.42"/>
+      <stop offset="50%" stop-color="#BE123C" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0A0406" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Specular glass rim -->
+    <linearGradient id="rim-grad" x1="512" y1="44" x2="512" y2="980" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FECDD3" stop-opacity="0.52"/>
+      <stop offset="30%" stop-color="#E11D48" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#4C0519" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- Top inner specular sheen -->
+    <linearGradient id="top-sheen" x1="512" y1="48" x2="512" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Sculpted Crimson-Scarlet primary ribbon (top-left -> bottom-right) -->
+    <linearGradient id="crimson-blade" x1="240" y1="240" x2="784" y2="784" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5C77"/>
+      <stop offset="45%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </linearGradient>
+
+    <!-- Sculpted Platinum-Rose upload/secondary ribbon (bottom-left -> top-right) -->
+    <linearGradient id="platinum-blade" x1="240" y1="784" x2="784" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDBA74"/>
+      <stop offset="48%" stop-color="#FFF1F2"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+
+    <!-- Drop shadow for precision depth -->
+    <filter id="blade-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000000" flood-opacity="0.72"/>
+    </filter>
+
+    <!-- Crisp crimson bloom on center lock -->
+    <filter id="center-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Squircle body -->
+  <rect x="44" y="44" width="936" height="936" rx="228" fill="url(#bg-grad)"/>
+  <rect x="44" y="44" width="936" height="936" rx="228" fill="url(#core-glow)"/>
+  <rect x="52" y="52" width="920" height="440" rx="220" fill="url(#top-sheen)"/>
+  <rect x="48" y="48" width="928" height="928" rx="224" stroke="url(#rim-grad)" stroke-width="7"/>
+
+  <!-- Precision telemetry reticle rings -->
+  <circle cx="512" cy="512" r="356" stroke="#FB7185" stroke-opacity="0.14" stroke-width="2.5"/>
+  <circle cx="512" cy="512" r="286" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2" stroke-dasharray="10 14"/>
+
+  <!-- Cardinal reticle ticks -->
+  <g stroke="#FDA4AF" stroke-opacity="0.32" stroke-width="5" stroke-linecap="round">
+    <line x1="512" y1="126" x2="512" y2="156"/>
+    <line x1="512" y1="868" x2="512" y2="898"/>
+    <line x1="126" y1="512" x2="156" y2="512"/>
+    <line x1="868" y1="512" x2="898" y2="512"/>
+  </g>
+
+  <!-- Sculpted Geometric BandwidthX Mark (clean vector polygons, zero awkward caps) -->
+  <g filter="url(#blade-shadow)">
+    <!-- Back diagonal: Upload / Outgoing Arrow (Bottom-Left -> Top-Right) -->
+    <!-- Unified polygon: clean tail + angled shaft + crisp integrated arrowhead pointing NE -->
+    <path d="M 272 686 L 606 352 L 542 288 C 534 280 539 266 551 266 L 748 266 C 755 266 760 271 760 278 L 760 475 C 760 487 746 492 738 484 L 674 420 L 340 754 C 330 764 314 764 304 754 L 272 722 C 262 712 262 696 272 686 Z"
+          fill="url(#platinum-blade)"/>
+
+    <!-- Subtle cutout separation shadow where Front Blade crosses over Back Blade -->
+    <path d="M 380 380 L 644 644" stroke="#0B0305" stroke-width="126" stroke-linecap="butt" opacity="0.58"/>
+
+    <!-- Front diagonal: Primary Crimson Download / Focus Arrow (Top-Left -> Bottom-Right) -->
+    <!-- Unified polygon: clean tail + angled shaft + crisp integrated arrowhead pointing SE -->
+    <path d="M 304 270 L 336 270 C 344 270 351 273 356 278 L 674 596 L 738 532 C 746 524 760 529 760 541 L 760 738 C 760 745 755 750 748 750 L 551 750 C 539 750 534 736 542 728 L 606 664 L 272 330 C 262 320 262 304 272 294 L 290 276 C 294 272 299 270 304 270 Z"
+          fill="url(#crimson-blade)"/>
+
+    <!-- Fine specular top edge highlight along primary crimson blade -->
+    <path d="M 326 286 L 672 632" stroke="#FFE4E6" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Central Focus-Lock Core Prism -->
+  <g filter="url(#center-glow)">
+    <rect x="470" y="470" width="84" height="84" rx="20" transform="rotate(45 512 512)" fill="#120508" stroke="#FF4D6D" stroke-width="10"/>
+    <circle cx="512" cy="512" r="16" fill="#FFFFFF"/>
+  </g>
+</svg>

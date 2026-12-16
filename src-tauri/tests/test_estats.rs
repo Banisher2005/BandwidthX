@@ -1,5 +1,7 @@
+use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetPerTcpConnectionEStats, SetPerTcpConnectionEStats, MIB_TCPROW_LH,
+    GetExtendedTcpTable, GetPerTcpConnectionEStats, SetPerTcpConnectionEStats,
+    TCP_ESTATS_DATA_ROD_v0, TCP_ESTATS_DATA_RW_v0, TcpConnectionEstatsData, MIB_TCPROW_LH,
     TCP_TABLE_OWNER_PID_ALL,
 };
 use windows_sys::Win32::Networking::WinSock::AF_INET;
@@ -14,23 +16,11 @@ struct MIB_TCPROW_OWNER_PID_RAW {
     owning_pid: u32,
 }
 
-#[repr(C)]
-struct TCP_ESTATS_DATA_ROD_v0 {
-    data_bytes_out: u64,
-    data_bytes_in: u64,
-    segs_out: u64,
-    segs_in: u64,
-    soft_errors: u32,
-    soft_error_reason: u32,
-}
-
-#[repr(C)]
-struct TCP_ESTATS_DATA_RW_v0 {
-    enable_collection: u8,
-}
-
 #[test]
 fn test_query_per_tcp_estats() {
+    assert_eq!(TcpConnectionEstatsData, 1);
+    assert!(std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() >= 96);
+
     let mut size = 0u32;
     unsafe {
         let _ = GetExtendedTcpTable(
@@ -43,15 +33,25 @@ fn test_query_per_tcp_estats() {
         );
 
         if size > 0 {
-            let mut buffer = vec![0u8; size as usize];
-            let res = GetExtendedTcpTable(
-                buffer.as_mut_ptr() as *mut _,
-                &mut size,
-                0,
-                AF_INET as u32,
-                TCP_TABLE_OWNER_PID_ALL,
-                0,
-            );
+            let mut buffer = Vec::new();
+            let mut res = ERROR_INSUFFICIENT_BUFFER;
+            for _ in 0..3 {
+                let alloc = (size as usize).saturating_add(4096);
+                buffer = vec![0u8; alloc];
+                let mut req_size = alloc as u32;
+                res = GetExtendedTcpTable(
+                    buffer.as_mut_ptr() as *mut _,
+                    &mut req_size,
+                    0,
+                    AF_INET as u32,
+                    TCP_TABLE_OWNER_PID_ALL,
+                    0,
+                );
+                if res == 0 {
+                    break;
+                }
+                size = req_size.max(size.saturating_add(4096));
+            }
 
             assert_eq!(res, 0);
             let num_entries = *(buffer.as_ptr() as *const u32) as usize;
@@ -72,24 +72,24 @@ fn test_query_per_tcp_estats() {
                     mib_row.dwRemoteAddr = row.remote_addr;
                     mib_row.dwRemotePort = row.remote_port;
 
-                    // Enable stats
+                    // Enable TCP EStats data collection using official TcpConnectionEstatsData (1)
                     let mut rw = TCP_ESTATS_DATA_RW_v0 {
-                        enable_collection: 1,
+                        EnableCollection: 1,
                     };
                     let _ = SetPerTcpConnectionEStats(
                         &mib_row,
-                        0, // TcpConnectionEstatsData
+                        TcpConnectionEstatsData,
                         &mut rw as *mut _ as *mut u8,
                         0,
                         std::mem::size_of::<TCP_ESTATS_DATA_RW_v0>() as u32,
                         0,
                     );
 
-                    // Read stats
+                    // Read stats into official windows_sys TCP_ESTATS_DATA_ROD_v0
                     let mut rod: TCP_ESTATS_DATA_ROD_v0 = std::mem::zeroed();
                     let err = GetPerTcpConnectionEStats(
                         &mib_row,
-                        0, // TcpConnectionEstatsData
+                        TcpConnectionEstatsData,
                         std::ptr::null_mut(),
                         0,
                         0,
@@ -107,8 +107,8 @@ fn test_query_per_tcp_estats() {
                             "PID {} (remote port {}) -> Bytes In: {}, Bytes Out: {}",
                             row.owning_pid,
                             u16::from_be(row.remote_port as u16),
-                            rod.data_bytes_in,
-                            rod.data_bytes_out
+                            rod.DataBytesIn,
+                            rod.DataBytesOut
                         );
                     }
                 }

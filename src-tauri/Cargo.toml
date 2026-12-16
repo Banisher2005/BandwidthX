@@ -1,6 +1,6 @@
 [package]
 name = "bandwidthx-app"
-version = "3.0.0"
+version = "3.1.0"
 description = "BandwidthX — Advanced Windows Network Monitoring and Exclusive Bandwidth Management"
 authors = ["BandwidthX Team"]
 license = "MIT"
@@ -32,6 +32,8 @@ parking_lot = "0.12"
 uuid = { version = "1.13", features = ["v4"] }
 png = "0.18"
 base64 = "0.22"
+bytes = "1"
+futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
@@ -44,6 +46,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_IO",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Services",
     "Win32_System_ProcessStatus",

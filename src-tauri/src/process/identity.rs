@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use bandwidthx_common::SignatureStatus;
@@ -59,6 +61,14 @@ struct CachedExeMetadata {
     publisher: Option<String>,
     signature_status: SignatureStatus,
     icon_data_url: Option<String>,
+    enriched: bool,
+}
+
+struct EnrichmentJob {
+    key: (String, u64),
+    exe_path: String,
+    mtime: u64,
+    company_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -71,7 +81,9 @@ struct VersionStrings {
 type ScmServiceMap = HashMap<u32, Vec<(String, String)>>;
 
 pub struct ProcessIdentityResolver {
-    exe_cache: Mutex<HashMap<(String, u64), CachedExeMetadata>>,
+    exe_cache: Arc<Mutex<HashMap<(String, u64), CachedExeMetadata>>>,
+    enrichment_in_flight: Arc<Mutex<HashSet<(String, u64)>>>,
+    enrichment_tx: SyncSender<EnrichmentJob>,
     scm_cache: Mutex<(Instant, ScmServiceMap)>,
     icon_cache_dir: Option<PathBuf>,
 }
@@ -90,8 +102,50 @@ impl ProcessIdentityResolver {
             dir
         });
 
+        let exe_cache: Arc<Mutex<HashMap<(String, u64), CachedExeMetadata>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let enrichment_in_flight: Arc<Mutex<HashSet<(String, u64)>>> =
+            Arc::new(Mutex::new(HashSet::new()));
+        let (tx, rx) = mpsc::sync_channel::<EnrichmentJob>(128);
+
+        let worker_cache = Arc::clone(&exe_cache);
+        let worker_inflight = Arc::clone(&enrichment_in_flight);
+        let worker_icon_dir = icon_cache_dir.clone();
+
+        let _ = std::thread::Builder::new()
+            .name("bx-identity-worker".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let (signature_status, signer_name) =
+                        verify_file_signature(&job.exe_path, job.company_hint.as_deref());
+                    let icon_data_url = load_or_extract_icon_from_dir(
+                        worker_icon_dir.as_ref(),
+                        &job.exe_path,
+                        job.mtime,
+                    );
+
+                    {
+                        let mut cache = worker_cache.lock();
+                        if let Some(entry) = cache.get_mut(&job.key) {
+                            entry.signature_status = signature_status;
+                            if signer_name.is_some() {
+                                entry.publisher = signer_name;
+                            }
+                            if icon_data_url.is_some() {
+                                entry.icon_data_url = icon_data_url;
+                            }
+                            entry.enriched = true;
+                        }
+                    }
+
+                    worker_inflight.lock().remove(&job.key);
+                }
+            });
+
         Self {
-            exe_cache: Mutex::new(HashMap::new()),
+            exe_cache,
+            enrichment_in_flight,
+            enrichment_tx: tx,
             scm_cache: Mutex::new((Instant::now() - Duration::from_secs(60), HashMap::new())),
             icon_cache_dir,
         }
@@ -148,6 +202,7 @@ impl ProcessIdentityResolver {
                 publisher: None,
                 signature_status: SignatureStatus::Unknown,
                 icon_data_url: None,
+                enriched: true,
             }
         };
 
@@ -210,47 +265,52 @@ impl ProcessIdentityResolver {
 
         let key = (exe_path.to_ascii_lowercase(), mtime);
         if let Some(cached) = self.exe_cache.lock().get(&key).cloned() {
+            if !cached.enriched {
+                self.schedule_background_enrichment(key, exe_path, mtime, cached.publisher.clone());
+            }
             return cached;
         }
 
+        // Hot-path fast resolution: read lightweight PE version strings & already-cached disk icon only.
+        // Slow Authenticode WinVerifyTrust & GDI icon extraction run asynchronously on the background worker.
         let ver = read_version_strings(exe_path);
         let display_name = pick_friendly_name(&ver, exe_path);
-        let (signature_status, signer_name) =
-            verify_file_signature(exe_path, ver.company_name.as_deref());
-        let publisher = signer_name.or(ver.company_name);
-        let icon_data_url = self.load_or_extract_icon(exe_path, mtime);
+        let disk_icon = load_cached_icon_from_disk(self.icon_cache_dir.as_ref(), exe_path, mtime);
+        let company_hint = ver.company_name.clone();
 
         let meta = CachedExeMetadata {
             display_name,
-            publisher,
-            signature_status,
-            icon_data_url,
+            publisher: ver.company_name,
+            signature_status: SignatureStatus::Unknown,
+            icon_data_url: disk_icon,
+            enriched: false,
         };
-        self.exe_cache.lock().insert(key, meta.clone());
+        self.exe_cache.lock().insert(key.clone(), meta.clone());
+        self.schedule_background_enrichment(key, exe_path, mtime, company_hint);
         meta
     }
 
-    fn load_or_extract_icon(&self, exe_path: &str, mtime: u64) -> Option<String> {
-        let disk_path = self.icon_cache_dir.as_ref().map(|dir| {
-            let hash = fnv1a_64(&exe_path.to_ascii_lowercase());
-            dir.join(format!("{:016x}_{}.png", hash, mtime))
-        });
-
-        if let Some(ref p) = disk_path {
-            if let Ok(bytes) = std::fs::read(p) {
-                if !bytes.is_empty() {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    return Some(format!("data:image/png;base64,{}", b64));
-                }
-            }
+    fn schedule_background_enrichment(
+        &self,
+        key: (String, u64),
+        exe_path: &str,
+        mtime: u64,
+        company_hint: Option<String>,
+    ) {
+        let mut inflight = self.enrichment_in_flight.lock();
+        if !inflight.insert(key.clone()) {
+            return;
         }
-
-        let png_bytes = extract_exe_icon_png(exe_path)?;
-        if let Some(ref p) = disk_path {
-            let _ = std::fs::write(p, &png_bytes);
+        let job = EnrichmentJob {
+            key: key.clone(),
+            exe_path: exe_path.to_string(),
+            mtime,
+            company_hint,
+        };
+        if self.enrichment_tx.try_send(job).is_err() {
+            // Bounded channel is full; release inflight marker so a subsequent tick can retry
+            inflight.remove(&key);
         }
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-        Some(format!("data:image/png;base64,{}", b64))
     }
 
     fn get_hosted_services_for_pid(&self, pid: u32) -> Vec<(String, String)> {
@@ -263,6 +323,41 @@ impl ProcessIdentityResolver {
         }
         cache.1.get(&pid).cloned().unwrap_or_default()
     }
+}
+
+fn load_cached_icon_from_disk(
+    icon_cache_dir: Option<&PathBuf>,
+    exe_path: &str,
+    mtime: u64,
+) -> Option<String> {
+    let dir = icon_cache_dir?;
+    let hash = fnv1a_64(&exe_path.to_ascii_lowercase());
+    let disk_path = dir.join(format!("{:016x}_{}.png", hash, mtime));
+    let bytes = std::fs::read(&disk_path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Some(format!("data:image/png;base64,{}", b64))
+}
+
+fn load_or_extract_icon_from_dir(
+    icon_cache_dir: Option<&PathBuf>,
+    exe_path: &str,
+    mtime: u64,
+) -> Option<String> {
+    if let Some(cached) = load_cached_icon_from_disk(icon_cache_dir, exe_path, mtime) {
+        return Some(cached);
+    }
+
+    let png_bytes = extract_exe_icon_png(exe_path)?;
+    if let Some(dir) = icon_cache_dir {
+        let hash = fnv1a_64(&exe_path.to_ascii_lowercase());
+        let disk_path = dir.join(format!("{:016x}_{}.png", hash, mtime));
+        let _ = std::fs::write(disk_path, &png_bytes);
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+    Some(format!("data:image/png;base64,{}", b64))
 }
 
 pub fn format_svchost_label(services: &[(String, String)]) -> String {
@@ -1104,8 +1199,18 @@ mod tests {
         let resolver = ProcessIdentityResolver::new();
         let svchost = r"C:\Windows\System32\svchost.exe";
         if Path::new(svchost).exists() {
-            let id = resolver.resolve(999999, svchost, "svchost.exe");
+            // Initial call returns immediately without blocking on WinVerifyTrust / icon extraction
+            let mut id = resolver.resolve(999999, svchost, "svchost.exe");
             assert!(id.is_protected);
+
+            // Background worker populates signature and icon asynchronously within a short window
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while (id.signature_status == SignatureStatus::Unknown || id.icon_data_url.is_none())
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(50));
+                id = resolver.resolve(999999, svchost, "svchost.exe");
+            }
             assert_eq!(id.signature_status, SignatureStatus::Microsoft);
             assert!(id
                 .icon_data_url

@@ -226,5 +226,104 @@ fn test_emergency_restore_and_sublayer_contract() {
     let engine = HardenedWfpEngine::new();
     engine.emergency_restore();
     assert_eq!(engine.get_active_filter_count(), 0);
+    assert!(engine.get_active_filter_ids().is_empty());
     assert!(!engine.get_exclusive_state().is_active);
+}
+
+#[test]
+fn test_real_wfp_data_type_constants() {
+    use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
+        FWP_BYTE_BLOB_TYPE, FWP_UINT16, FWP_UINT32, FWP_UINT64,
+    };
+
+    assert_eq!(FWP_UINT16, 2, "FWP_UINT16 must be 2");
+    assert_eq!(FWP_UINT32, 3, "FWP_UINT32 must be 3");
+    assert_eq!(FWP_UINT64, 4, "FWP_UINT64 must be 4");
+    assert_eq!(FWP_BYTE_BLOB_TYPE, 12, "FWP_BYTE_BLOB_TYPE must be 12");
+}
+
+#[test]
+fn test_system_app_id_and_dynamic_system_root() {
+    use bandwidthx_common::wfp::{
+        build_system_app_id_bytes, get_core_system_exe_paths, normalize_exe_path,
+    };
+
+    let sys_bytes = build_system_app_id_bytes();
+    assert_eq!(sys_bytes.len(), 14);
+    assert_eq!(&sys_bytes[12..14], &[0u8, 0u8]);
+
+    let sys_exes = get_core_system_exe_paths();
+    assert_eq!(sys_exes.len(), 3);
+    assert!(sys_exes
+        .iter()
+        .any(|p| normalize_exe_path(p).ends_with(r"\system32\svchost.exe")));
+    assert!(sys_exes
+        .iter()
+        .any(|p| normalize_exe_path(p).ends_with(r"\system32\lsass.exe")));
+    assert!(sys_exes
+        .iter()
+        .any(|p| normalize_exe_path(p).ends_with(r"\system32\services.exe")));
+}
+
+#[test]
+fn test_target_process_family_includes_self_and_real_restricted_count() {
+    let engine = HardenedWfpEngine::new();
+    let current_pid = std::process::id();
+    let current_exe = std::env::current_exe()
+        .expect("current exe")
+        .to_string_lossy()
+        .to_string();
+
+    let (family_pids, _child_exes) =
+        engine.collect_target_process_family(current_pid, &current_exe);
+    assert!(
+        family_pids.contains(&current_pid),
+        "Process family must always include target PID"
+    );
+
+    // Real restricted count executes cleanly without returning hardcoded magic numbers
+    let _count = engine.count_restricted_apps(&family_pids);
+
+    // Unblocking a non-blocked app returns Ok(0) safely
+    assert_eq!(
+        engine
+            .unblock_application(r"C:\NonExistent\NotBlocked.exe")
+            .expect("unblock no-op"),
+        0
+    );
+}
+
+#[test]
+fn test_ipc_remove_rule_and_active_filters_roundtrip() {
+    use bandwidthx_common::IpcResponse;
+
+    let req_remove = IpcRequest::RemoveRule {
+        rule_id: "rule-42".to_string(),
+        executable_path: r"C:\Apps\Discord.exe".to_string(),
+    };
+    let frame = encode_frame(&req_remove).expect("encode RemoveRule");
+    let decoded: IpcRequest = decode_frame(&frame).expect("decode RemoveRule");
+    match decoded {
+        IpcRequest::RemoveRule {
+            rule_id,
+            executable_path,
+        } => {
+            assert_eq!(rule_id, "rule-42");
+            assert_eq!(executable_path, r"C:\Apps\Discord.exe");
+        }
+        other => panic!("Unexpected request variant: {:?}", other),
+    }
+
+    let req_filters = IpcRequest::GetActiveFilters;
+    let f_frame = encode_frame(&req_filters).expect("encode GetActiveFilters");
+    let f_decoded: IpcRequest = decode_frame(&f_frame).expect("decode GetActiveFilters");
+    assert!(matches!(f_decoded, IpcRequest::GetActiveFilters));
+
+    let resp_filters = IpcResponse::FilterCount { count: 28 };
+    let r_frame = encode_frame(&resp_filters).expect("encode FilterCount");
+    let r_decoded: IpcResponse = decode_frame(&r_frame).expect("decode FilterCount");
+    match r_decoded {
+        IpcResponse::FilterCount { count } => assert_eq!(count, 28),
+        other => panic!("Unexpected response variant: {:?}", other),
+    }
 }

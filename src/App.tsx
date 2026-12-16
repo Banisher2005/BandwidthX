@@ -1,24 +1,29 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  PageType,
-  GlobalNetworkStats,
-  ProcessNetworkInfo,
-  ExclusiveModeState,
-  ServiceStatus,
-  NetworkRule,
+  ApplicationGroup,
   AppSettings,
-  TrafficHistoryPoint,
+  ExclusiveModeState,
+  GlobalNetworkStats,
+  NetHealthSnapshot,
+  NetworkRule,
+  PageType,
+  ProcessNetworkInfo,
+  ServiceStatus,
   TelemetrySnapshotPayload,
+  TrafficHistoryPoint,
 } from './types';
 import { api, isTauriEnvironment } from './services/api';
 import { formatSpeedWithHysteresis } from './utils/format';
-import { Header } from './components/layout/Header';
-import { Sidebar } from './components/layout/Sidebar';
-import { StatusBar } from './components/layout/StatusBar';
+import { groupProcessesByApp } from './utils/grouping';
+import { InteractiveBg } from './components/ui/InteractiveBg';
+import { SplashLoader } from './components/ui/SplashLoader';
+import { ConfirmModal } from './components/ui/ConfirmModal';
+import { Topbar } from './components/layout/Topbar';
 import { NetworkPage } from './components/dashboard/NetworkPage';
 import { ApplicationsPage } from './components/applications/ApplicationsPage';
-import { WindowsServicesPage } from './components/services/WindowsServicesPage';
 import { ExclusiveModePage } from './components/exclusive/ExclusiveModePage';
+import { AnalyticsPage } from './components/analytics/AnalyticsPage';
+import { WindowsServicesPage } from './components/services/WindowsServicesPage';
 import { SettingsPage } from './components/settings/SettingsPage';
 
 function getErrorMessage(err: unknown): string {
@@ -29,13 +34,18 @@ function getErrorMessage(err: unknown): string {
 
 export function App() {
   const [currentPage, setCurrentPage] = useState<PageType>('network');
-  const [isMonitoring, setIsMonitoring] = useState(
-    () => typeof document === 'undefined' || document.visibilityState === 'visible'
-  );
+  const [preselectedExclusiveExe, setPreselectedExclusiveExe] = useState<string | null>(null);
   const downUnitRef = useRef(-1);
   const upUnitRef = useRef(-1);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [notification, setNotification] = useState<string | null>(null);
   const [micaActive, setMicaActive] = useState(false);
+  const [resolvedTheme, setResolvedTheme] = useState<'dark' | 'light'>('dark');
+  const [serviceActionBusy, setServiceActionBusy] = useState(false);
+  const [probingHealth, setProbingHealth] = useState(false);
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
 
   const [stats, setStats] = useState<GlobalNetworkStats>({
     download_speed_bps: 0,
@@ -55,16 +65,16 @@ export function App() {
     downUnitIndex: -1,
     upUnitIndex: -1,
   });
-  const [telemetrySource, setTelemetrySource] = useState<string>('estats');
+  const [telemetrySource, setTelemetrySource] = useState<string>('etw');
   const [processes, setProcesses] = useState<ProcessNetworkInfo[]>([]);
   const [exclusiveState, setExclusiveState] = useState<ExclusiveModeState>({
     is_active: false,
     target_pid: null,
     target_app_name: null,
     target_exe_path: null,
-    allowed_exemptions: ['svchost.exe', 'System', 'lsass.exe', 'services.exe'],
+    allowed_exemptions: ['System', 'svchost.exe', 'lsass.exe', 'services.exe'],
     restricted_apps_count: 0,
-    allowed_apps_count: 0,
+    allowed_apps_count: 4,
     activated_at: null,
     last_error: null,
     teardown_report: null,
@@ -76,7 +86,7 @@ export function App() {
     is_service_connected: false,
     exclusive_mode_active: false,
     active_filter_count: 0,
-    version: '3.0.0',
+    version: '3.1.0',
   });
 
   const [rules, setRules] = useState<NetworkRule[]>([]);
@@ -88,9 +98,21 @@ export function App() {
     data_retention_days: 30,
     selected_adapter: 'Auto-detect active',
     notifications_enabled: true,
-    theme: 'system',
+    theme: 'dark',
     fail_safe_timeout_seconds: 30,
     exclusive_exemptions: [],
+  });
+
+  const [netHealth, setNetHealth] = useState<NetHealthSnapshot>({
+    status: 'probing',
+    target_host: '1.1.1.1',
+    ping_ms: null,
+    jitter_ms: null,
+    packet_loss_pct: 0,
+    dns_ms: null,
+    uptime_pct: 100,
+    last_checked: null,
+    history: [],
   });
 
   const [history, setHistory] = useState<TrafficHistoryPoint[]>(() => {
@@ -109,20 +131,45 @@ export function App() {
     return initial;
   });
 
-  // Apply light / dark / system theme + Mica flag to document root
+  // Clean race-free notification toast
+  const showNotification = useCallback(
+    (msg: string) => {
+      if (!settings.notifications_enabled && !msg.toLowerCase().includes('error')) {
+        return;
+      }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      setNotification(msg);
+      toastTimerRef.current = setTimeout(() => {
+        setNotification(null);
+        toastTimerRef.current = null;
+      }, 4200);
+    },
+    [settings.notifications_enabled]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Theme resolution (dark default) + Tauri window theme sync
   useEffect(() => {
     const root = document.documentElement;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
 
     const applyTheme = () => {
-      const mode = settings.theme;
-      const resolved =
+      const mode = settings.theme || 'dark';
+      const resolved: 'dark' | 'light' =
         mode === 'light' || mode === 'dark' ? mode : media.matches ? 'dark' : 'light';
       root.setAttribute('data-theme', resolved);
+      setResolvedTheme(resolved);
     };
 
     applyTheme();
-    api.setAppTheme(settings.theme).catch(() => {});
+    api.setAppTheme(settings.theme || 'dark').catch(() => {});
     media.addEventListener('change', applyTheme);
     return () => media.removeEventListener('change', applyTheme);
   }, [settings.theme]);
@@ -139,29 +186,28 @@ export function App() {
       });
   }, []);
 
-  const showNotification = useCallback((msg: string) => {
-    setNotification(msg);
-    setTimeout(() => setNotification(null), 4000);
-  }, []);
-
   const applySnapshot = useCallback((payload: TelemetrySnapshotPayload) => {
     setStats(payload.stats);
+
     const nextDownFmt = formatSpeedWithHysteresis(
       payload.smoothed_download_bps,
       downUnitRef.current
     );
     downUnitRef.current = nextDownFmt.unitIndex;
+
     const nextUpFmt = formatSpeedWithHysteresis(
       payload.smoothed_upload_bps,
       upUnitRef.current
     );
     upUnitRef.current = nextUpFmt.unitIndex;
+
     setSmoothedSpeeds({
       down: payload.smoothed_download_bps,
       up: payload.smoothed_upload_bps,
       downUnitIndex: nextDownFmt.unitIndex,
       upUnitIndex: nextUpFmt.unitIndex,
     });
+
     setTelemetrySource(payload.telemetry_source || 'estats');
     setProcesses(payload.processes);
     setExclusiveState(payload.exclusive_state);
@@ -190,6 +236,7 @@ export function App() {
     }
   }, [applySnapshot]);
 
+  // Telemetry subscription lifecycle
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let fallbackTimer: ReturnType<typeof setInterval> | undefined;
@@ -197,7 +244,6 @@ export function App() {
 
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === 'visible';
-      setIsMonitoring(visible);
       api.setTelemetrySubscription(true, visible).catch(console.error);
     };
 
@@ -216,16 +262,13 @@ export function App() {
           }
         })
         .then((fn) => {
-          if (active) {
-            unlisten = fn;
-          } else {
-            fn();
-          }
+          if (active) unlisten = fn;
+          else fn();
         });
     } else {
       fallbackTimer = setInterval(() => {
         if (document.visibilityState === 'visible') {
-          refreshTelemetry();
+          void refreshTelemetry();
         }
       }, settings.monitoring_interval_ms || 1000);
     }
@@ -234,21 +277,111 @@ export function App() {
       active = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       api.setTelemetrySubscription(false, false).catch(() => {});
-      if (unlisten) unlisten();
+      unlisten?.();
       if (fallbackTimer) clearInterval(fallbackTimer);
     };
   }, [applySnapshot, refreshTelemetry, settings.monitoring_interval_ms]);
 
+  // Live Net Health subscription & background probe loop
   useEffect(() => {
-    api.getSettings().then(setSettings).catch(console.error);
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    let mockProbeTimer: ReturnType<typeof setInterval> | undefined;
+
+    void api
+      .getNetHealth()
+      .then((snap) => {
+        if (active && snap) setNetHealth(snap);
+      })
+      .catch(() => {});
+
+    api
+      .subscribeNetHealth((snap) => {
+        if (active && snap) setNetHealth(snap);
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+
+    if (!isTauriEnvironment()) {
+      mockProbeTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          void api.runNetHealthProbe().then((snap) => {
+            if (active && snap) setNetHealth(snap);
+          });
+        }
+      }, 4500);
+    }
+
+    return () => {
+      active = false;
+      unlisten?.();
+      if (mockProbeTimer) clearInterval(mockProbeTimer);
+    };
   }, []);
+
+  // Load persisted settings
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((loaded) => {
+        if (loaded && typeof loaded === 'object') {
+          setSettings((prev) => ({
+            ...prev,
+            ...loaded,
+            theme: loaded.theme || 'dark',
+          }));
+        }
+      })
+      .catch(console.error);
+  }, []);
+
+  const handleRunHealthProbe = useCallback(async () => {
+    setProbingHealth(true);
+    try {
+      const snap = await api.runNetHealthProbe();
+      if (snap) setNetHealth(snap);
+    } catch (err: unknown) {
+      showNotification(`Probe error: ${getErrorMessage(err)}`);
+    } finally {
+      setProbingHealth(false);
+    }
+  }, [showNotification]);
+
+  const handleUpdateSettings = useCallback(async (next: AppSettings) => {
+    setSettings(next);
+    await api.saveSettings(next);
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    const nextTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
+    const next = { ...settings, theme: nextTheme };
+    setSettings(next);
+    api.saveSettings(next).catch(console.error);
+  }, [resolvedTheme, settings]);
+
+  const handleSelectAdapter = useCallback(
+    (adapter: string) => {
+      const next = { ...settings, selected_adapter: adapter };
+      setSettings(next);
+      api.saveSettings(next).catch(console.error);
+      showNotification(`Switched telemetry adapter to ${adapter}.`);
+      void refreshTelemetry();
+    },
+    [settings, showNotification, refreshTelemetry]
+  );
 
   const handleToggleBlock = useCallback(
     async (proc: ProcessNetworkInfo) => {
       try {
         if (proc.is_blocked) {
-          await api.deleteRule(`block-${proc.name}`, proc.exe_path);
-          showNotification(`Unblocked network access for ${proc.display_name || proc.name}`);
+          const matchingRule = rules.find(
+            (r) => r.executable_path.toLowerCase() === proc.exe_path.toLowerCase()
+          );
+          await api.deleteRule(matchingRule?.id || `block-${proc.name}`, proc.exe_path);
+          showNotification(`Unblocked internet access for ${proc.display_name || proc.name}.`);
         } else {
           const rule: NetworkRule = {
             id: `block-${Date.now()}`,
@@ -262,14 +395,14 @@ export function App() {
             updated_at: new Date().toISOString(),
           };
           await api.saveRule(rule);
-          showNotification(`Blocked network access for ${proc.display_name || proc.name}`);
+          showNotification(`Blocked internet access for ${proc.display_name || proc.name}.`);
         }
-        refreshTelemetry();
+        await refreshTelemetry();
       } catch (err: unknown) {
         showNotification(`Enforcement error: ${getErrorMessage(err)}`);
       }
     },
-    [refreshTelemetry, showNotification]
+    [rules, refreshTelemetry, showNotification]
   );
 
   const handleToggleExclusive = useCallback(
@@ -284,7 +417,7 @@ export function App() {
         if (exclusiveState.is_active) {
           const res = await api.disableExclusiveMode();
           setExclusiveState(res);
-          showNotification('Exclusive Mode disabled. Normal network access restored.');
+          showNotification('Exclusive Focus disengaged. Normal network routing restored.');
         } else if (targetPid && exePath && appName) {
           const res = await api.enableExclusiveMode(
             targetPid,
@@ -294,15 +427,20 @@ export function App() {
             exemptions ?? settings.exclusive_exemptions ?? []
           );
           setExclusiveState(res);
-          showNotification(`Exclusive Mode active for ${appName}.`);
+          showNotification(`Exclusive Focus engaged for ${appName}.`);
         }
-        refreshTelemetry();
+        await refreshTelemetry();
       } catch (err: unknown) {
-        showNotification(`Exclusive Mode error: ${getErrorMessage(err)}`);
+        showNotification(`Exclusive Focus error: ${getErrorMessage(err)}`);
       }
     },
     [exclusiveState.is_active, refreshTelemetry, settings.exclusive_exemptions, showNotification]
   );
+
+  const handleFocusApp = useCallback((group: ApplicationGroup) => {
+    setPreselectedExclusiveExe(group.exePath);
+    setCurrentPage('exclusive');
+  }, []);
 
   const handleUpdateExemptions = useCallback(
     (exemptions: string[]) => {
@@ -313,23 +451,30 @@ export function App() {
     [settings]
   );
 
-  const handleEmergencyRestore = useCallback(async () => {
+  const executeEmergencyRestore = useCallback(async () => {
+    setRestoreBusy(true);
     try {
       await api.emergencyRestore();
-      showNotification('Emergency Restore complete: all BandwidthX WFP filters removed.');
-      refreshTelemetry();
+      setRestoreConfirmOpen(false);
+      showNotification('Emergency Restore complete: all BandwidthX WFP filters cleared.');
+      await refreshTelemetry();
     } catch (err: unknown) {
       showNotification(`Restore error: ${getErrorMessage(err)}`);
+    } finally {
+      setRestoreBusy(false);
     }
   }, [refreshTelemetry, showNotification]);
 
   const handleStartService = useCallback(async () => {
+    setServiceActionBusy(true);
     try {
-      await api.startBandwidthXService();
+      await api.installOrStartService();
       showNotification('BandwidthX Enforcement Service started.');
-      refreshTelemetry();
+      await refreshTelemetry();
     } catch (err: unknown) {
-      showNotification(`Could not start service: ${getErrorMessage(err)}`);
+      showNotification(`Service startup error: ${getErrorMessage(err)}`);
+    } finally {
+      setServiceActionBusy(false);
     }
   }, [refreshTelemetry, showNotification]);
 
@@ -341,143 +486,177 @@ export function App() {
     }
   }, [showNotification]);
 
-  const blockedCount = processes.filter((p) => p.is_blocked).length;
+  const handleResetDatabase = useCallback(async () => {
+    try {
+      await api.resetDatabase();
+      showNotification('Analytics history database cleared.');
+    } catch (err: unknown) {
+      showNotification(`Database reset error: ${getErrorMessage(err)}`);
+    }
+  }, [showNotification]);
+
+  const activeAppsCount = useMemo(() => {
+    return groupProcessesByApp(processes).filter(
+      (g) => g.downloadBytesSec > 0 || g.uploadBytesSec > 0
+    ).length;
+  }, [processes]);
+
+  const blockedCount = useMemo(
+    () => processes.filter((p) => p.is_blocked).length,
+    [processes]
+  );
+
+  // Smoothly map live throughput (0 -> 25 MB/s+) into shader atmospheric energy (0.08 -> 1.0)
+  const bgEnergy = useMemo(() => {
+    const combined = smoothedSpeeds.down + smoothedSpeeds.up;
+    return Math.min(1, 0.08 + Math.log10(1 + combined / 350_000) / 2.2);
+  }, [smoothedSpeeds.down, smoothedSpeeds.up]);
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-background text-content-primary overflow-hidden font-sans">
+    <div className="relative flex flex-col h-screen w-screen overflow-hidden font-sans text-content-primary">
+      {/* Live WebGL Crimson-Obsidian Packet-Horizon Canvas */}
+      <InteractiveBg
+        energy={bgEnergy}
+        exclusiveActive={exclusiveState.is_active}
+        theme={resolvedTheme}
+      />
+
+      {/* Brief Glass-Curtain Preloader */}
+      <SplashLoader />
+
+      {/* Toast Notification Pill */}
       {notification && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-14 right-4 z-50 fluent-card text-content-primary px-3.5 py-2 rounded-md shadow-lg text-xs font-medium flex items-center space-x-2 border-accent"
+          className="fixed bottom-5 right-5 z-50 bx-panel px-4 py-2.5 text-xs font-medium text-content-primary flex items-center gap-2.5 border-accent/40 max-w-md"
         >
-          <span className="w-2 h-2 rounded-full bg-accent"></span>
-          <span>{notification}</span>
+          <span className="w-2 h-2 rounded-full bg-accent-bright shrink-0" />
+          <span className="leading-snug">{notification}</span>
         </div>
       )}
 
-      <Header
-        stats={stats}
+      {/* Single Floating Glass Topbar */}
+      <Topbar
+        currentPage={currentPage}
+        onNavigate={setCurrentPage}
+        activeAppsCount={activeAppsCount}
+        blockedCount={blockedCount}
         exclusiveState={exclusiveState}
         serviceStatus={serviceStatus}
-        onEmergencyRestore={handleEmergencyRestore}
-        onRefresh={refreshTelemetry}
-        onNavigate={setCurrentPage}
+        netHealth={netHealth}
+        resolvedTheme={resolvedTheme}
+        serviceActionBusy={serviceActionBusy}
+        onToggleTheme={handleToggleTheme}
+        onStartService={() => void handleStartService()}
+        onEmergencyRestore={() => setRestoreConfirmOpen(true)}
+        onQuickProbe={() => void handleRunHealthProbe()}
       />
 
-      <div className="flex flex-1 overflow-hidden">
-        <Sidebar
-          currentPage={currentPage}
-          onNavigate={setCurrentPage}
-          exclusiveActive={exclusiveState.is_active}
-          blockedCount={blockedCount}
-        />
-
-        <main className="flex-1 overflow-y-auto p-5 bg-background">
-          {!serviceStatus.is_running && (
-            <div
-              role="alert"
-              className="mb-4 max-w-6xl mx-auto px-4 py-2.5 rounded-md bg-status-warning/10 border border-status-warning/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+      {/* Main View Viewport */}
+      <main className="relative z-10 flex-1 overflow-y-auto px-4 pt-2 pb-4">
+        {/* Compact Privilege Notice (only when non-elevated in Tauri) */}
+        {!serviceStatus.is_elevated && isTauriEnvironment() && (
+          <div className="max-w-[1400px] mx-auto mb-3 px-4 py-2 rounded-[10px] bx-card flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-content-secondary">
+              <strong className="text-content-primary">Standard User Session</strong> — Live
+              monitoring active. Firewall rules, Exclusive Focus, and service controls require UAC
+              elevation.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleElevateSession()}
+              className="px-3 py-1 rounded-[6px] bg-accent/15 hover:bg-accent hover:text-accent-fg border border-accent/35 text-accent-bright font-semibold text-xs transition-colors"
             >
-              <div className="text-content-primary">
-                <span className="font-semibold">BandwidthX Service is offline.</span>{' '}
-                <span className="text-content-secondary">
-                  WFP enforcement and ETW kernel telemetry are unavailable until the service starts.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleStartService}
-                className="px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs shrink-0"
-              >
-                Start Service
-              </button>
-            </div>
-          )}
-          {!serviceStatus.is_elevated && (
-            <div
-              role="status"
-              className="mb-4 max-w-6xl mx-auto px-4 py-2 rounded-md bg-surface-secondary border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-            >
-              <div className="text-content-secondary">
-                <span className="font-semibold text-content-primary">Standard User Mode</span> — Live monitoring &amp; ETW telemetry are active. Firewall blocking, Exclusive Mode, process termination, and service controls require UAC elevation.
-              </div>
-              <button
-                type="button"
-                onClick={handleElevateSession}
-                className="px-3 py-1 rounded-md bg-surface-tertiary hover:bg-accent hover:text-accent-fg border border-border-subtle text-content-primary font-semibold text-xs shrink-0 transition-colors"
-              >
-                Elevate Session
-              </button>
-            </div>
-          )}
-          {(currentPage === 'network' ||
-            currentPage === 'overview' ||
-            currentPage === 'analytics') && (
-            <NetworkPage
-              stats={stats}
-              smoothedDownloadBps={smoothedSpeeds.down}
-              smoothedUploadBps={smoothedSpeeds.up}
-              downUnitIndex={smoothedSpeeds.downUnitIndex}
-              upUnitIndex={smoothedSpeeds.upUnitIndex}
-              history={history}
-              speedTestEndpoint={settings.speed_test_endpoint}
-            />
-          )}
+              Elevate Session
+            </button>
+          </div>
+        )}
 
-          {(currentPage === 'applications' || currentPage === 'rules') && (
-            <ApplicationsPage
-              processes={processes}
-              rules={rules}
-              telemetrySource={telemetrySource}
-              onToggleBlock={handleToggleBlock}
-              onSelectExclusive={() => {
-                setCurrentPage('exclusive');
-              }}
-              onRefresh={refreshTelemetry}
-              onNotification={showNotification}
-            />
-          )}
+        {currentPage === 'network' && (
+          <NetworkPage
+            stats={stats}
+            smoothedDownloadBps={smoothedSpeeds.down}
+            smoothedUploadBps={smoothedSpeeds.up}
+            downUnitIndex={smoothedSpeeds.downUnitIndex}
+            upUnitIndex={smoothedSpeeds.upUnitIndex}
+            history={history}
+            processes={processes}
+            serviceStatus={serviceStatus}
+            telemetrySource={telemetrySource}
+            netHealth={netHealth}
+            probingHealth={probingHealth}
+            selectedAdapter={settings.selected_adapter || 'Auto-detect active'}
+            speedTestEndpoint={settings.speed_test_endpoint}
+            onSelectAdapter={handleSelectAdapter}
+            onStartService={() => void handleStartService()}
+            onRunHealthProbe={() => void handleRunHealthProbe()}
+            onFocusApp={handleFocusApp}
+            onNotification={showNotification}
+          />
+        )}
 
-          {currentPage === 'services' && (
-            <WindowsServicesPage onNotification={showNotification} />
-          )}
+        {currentPage === 'applications' && (
+          <ApplicationsPage
+            processes={processes}
+            rules={rules}
+            telemetrySource={telemetrySource}
+            onToggleBlock={handleToggleBlock}
+            onSelectExclusive={handleFocusApp}
+            onRefresh={() => void refreshTelemetry()}
+            onNotification={showNotification}
+          />
+        )}
 
-          {currentPage === 'exclusive' && (
-            <ExclusiveModePage
-              exclusiveState={exclusiveState}
-              serviceStatus={serviceStatus}
-              processes={processes}
-              customExemptions={settings.exclusive_exemptions ?? []}
-              onUpdateExemptions={handleUpdateExemptions}
-              onToggleExclusive={handleToggleExclusive}
-              onEmergencyRestore={handleEmergencyRestore}
-            />
-          )}
+        {currentPage === 'exclusive' && (
+          <ExclusiveModePage
+            exclusiveState={exclusiveState}
+            serviceStatus={serviceStatus}
+            processes={processes}
+            customExemptions={settings.exclusive_exemptions ?? []}
+            preselectedExePath={preselectedExclusiveExe}
+            onClearPreselection={() => setPreselectedExclusiveExe(null)}
+            onUpdateExemptions={handleUpdateExemptions}
+            onToggleExclusive={handleToggleExclusive}
+            onEmergencyRestore={() => setRestoreConfirmOpen(true)}
+          />
+        )}
 
-          {currentPage === 'settings' && (
-            <SettingsPage
-              settings={settings}
-              serviceStatus={serviceStatus}
-              micaActive={micaActive}
-              onUpdateSettings={(newSettings) => {
-                setSettings(newSettings);
-                api.saveSettings(newSettings);
-              }}
-              onEmergencyRestore={handleEmergencyRestore}
-              onResetDatabase={() => {
-                showNotification('Database reset.');
-              }}
-              onNotification={showNotification}
-            />
-          )}
-        </main>
-      </div>
+        {currentPage === 'analytics' && <AnalyticsPage onNotification={showNotification} />}
 
-      <StatusBar
-        stats={stats}
-        serviceStatus={serviceStatus}
-        isMonitoring={isMonitoring}
+        {currentPage === 'services' && <WindowsServicesPage onNotification={showNotification} />}
+
+        {currentPage === 'settings' && (
+          <SettingsPage
+            settings={settings}
+            serviceStatus={serviceStatus}
+            micaActive={micaActive}
+            onUpdateSettings={handleUpdateSettings}
+            onEmergencyRestore={() => setRestoreConfirmOpen(true)}
+            onStartService={handleStartService}
+            onElevateSession={handleElevateSession}
+            onResetDatabase={handleResetDatabase}
+            onNotification={showNotification}
+          />
+        )}
+      </main>
+
+      {/* Emergency Restore Confirmation Modal */}
+      <ConfirmModal
+        open={restoreConfirmOpen}
+        title="Emergency Network Restore"
+        description={
+          <p>
+            Immediately purge all BandwidthX Windows Filtering Platform filters, disengage Exclusive
+            Focus, and restore unrestricted internet access across all applications? Built-in
+            Windows Defender Firewall rules are untouched.
+          </p>
+        }
+        confirmLabel="Restore All Networking"
+        tone="crimson"
+        loading={restoreBusy}
+        onConfirm={() => void executeEmergencyRestore()}
+        onCancel={() => setRestoreConfirmOpen(false)}
       />
     </div>
   );

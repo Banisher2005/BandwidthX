@@ -6,7 +6,7 @@ param (
     [switch]$Stop
 )
 
-$serviceName = "BandwidthXService"
+$serviceName = "BandwidthX"
 $serviceDisplayName = "BandwidthX Privileged Network Service"
 $binaryPath = Join-Path (Get-Location) "target\release\bandwidthx-service.exe"
 

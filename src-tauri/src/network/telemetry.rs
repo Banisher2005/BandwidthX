@@ -1,5 +1,6 @@
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,9 @@ pub struct CentralizedTelemetryManager {
     sampling_lock: Mutex<()>,
     ema_state: Mutex<(f64, f64)>,
     etw_prev: Mutex<EtwSnapshotState>,
+    last_etw_rates: Mutex<HashMap<u32, (u64, u64)>>,
     pending_analytics: Mutex<HashMap<(String, String), (u64, u64)>>,
+    monitoring_interval_ms: AtomicU64,
 }
 
 impl CentralizedTelemetryManager {
@@ -45,8 +48,20 @@ impl CentralizedTelemetryManager {
             sampling_lock: Mutex::new(()),
             ema_state: Mutex::new((0.0, 0.0)),
             etw_prev: Mutex::new(None),
+            last_etw_rates: Mutex::new(HashMap::new()),
             pending_analytics: Mutex::new(HashMap::new()),
+            monitoring_interval_ms: AtomicU64::new(1000),
         }
+    }
+
+    pub fn set_monitoring_interval_ms(&self, interval_ms: u64) {
+        self.monitoring_interval_ms
+            .store(interval_ms.clamp(500, 10000), Ordering::SeqCst);
+    }
+
+    fn cache_max_age(&self) -> Duration {
+        let interval = self.monitoring_interval_ms.load(Ordering::SeqCst);
+        Duration::from_millis((interval / 2).max(150))
     }
 
     /// Obtains an atomic, synchronized telemetry snapshot using EStats fallback.
@@ -66,7 +81,7 @@ impl CentralizedTelemetryManager {
         blocked_paths: &[String],
         etw_data: Option<(bool, Vec<PidByteCounter>)>,
     ) -> TelemetrySnapshot {
-        let max_age = Duration::from_millis(800);
+        let max_age = self.cache_max_age();
 
         {
             let cache = self.cached_snapshot.read();
@@ -97,19 +112,25 @@ impl CentralizedTelemetryManager {
         etw_data: Option<(bool, Vec<PidByteCounter>)>,
     ) -> TelemetrySnapshot {
         let _guard = self.sampling_lock.lock();
+        let inner_max_age = Duration::from_millis(
+            (self.monitoring_interval_ms.load(Ordering::SeqCst) / 3).max(120),
+        );
 
         {
             let cache = self.cached_snapshot.read();
             if let Some(ref snapshot) = *cache {
-                if snapshot.timestamp.elapsed() < Duration::from_millis(500) {
+                if snapshot.timestamp.elapsed() < inner_max_age {
                     return snapshot.clone();
                 }
             }
         }
 
-        // 1. Poll interface throughput, sockets, and EStats per-PID metrics in one pass
-        let (mut global_stats, sockets_by_pid, estats_traffic) =
-            self.telemetry_engine.poll_telemetry_pass();
+        let etw_active = matches!(etw_data, Some((true, _)));
+
+        // 1. Poll interface throughput and sockets; skip TCP EStats completely when ETW is active
+        let (mut global_stats, sockets_by_pid, estats_traffic) = self
+            .telemetry_engine
+            .poll_telemetry_pass_with_options(!etw_active);
 
         // 2. If privileged ETW kernel network session is active, prefer its TCP+UDP counters
         let (measured_traffic, telemetry_source) = match etw_data {
@@ -127,7 +148,13 @@ impl CentralizedTelemetryManager {
             }
             _ => {
                 *self.etw_prev.lock() = None;
-                (estats_traffic, "estats".to_string())
+                self.last_etw_rates.lock().clear();
+                let source = if self.telemetry_engine.estats_requires_admin() {
+                    "estats_requires_service_or_admin"
+                } else {
+                    "estats"
+                };
+                (estats_traffic, source.to_string())
             }
         };
 
@@ -186,17 +213,20 @@ impl CentralizedTelemetryManager {
             .collect();
 
         let mut prev_guard = self.etw_prev.lock();
+        let mut last_rates = self.last_etw_rates.lock();
         let mut samples = HashMap::new();
 
         if let Some((prev_time, ref prev_map)) = *prev_guard {
             let dt = now.duration_since(prev_time).as_secs_f64();
             if dt >= 0.25 {
+                let mut next_rates = HashMap::with_capacity(current_map.len());
                 for (&pid, &(rx, tx)) in &current_map {
                     let (prev_rx, prev_tx) = prev_map.get(&pid).copied().unwrap_or((0, 0));
                     let d_rx = rx.saturating_sub(prev_rx);
                     let d_tx = tx.saturating_sub(prev_tx);
                     let down_bps = compute_rate_bps(prev_rx, rx, dt).unwrap_or(0);
                     let up_bps = compute_rate_bps(prev_tx, tx, dt).unwrap_or(0);
+                    next_rates.insert(pid, (down_bps, up_bps));
                     samples.insert(
                         pid,
                         PidTrafficSample {
@@ -207,7 +237,22 @@ impl CentralizedTelemetryManager {
                         },
                     );
                 }
+                *last_rates = next_rates;
                 *prev_guard = Some((now, current_map));
+            } else {
+                // Preserve previous per-PID rates when dt < 0.25s instead of zeroing out,
+                // keeping delta_bytes at 0 so cumulative counters are not double-counted.
+                for (&pid, &(down_bps, up_bps)) in last_rates.iter() {
+                    samples.insert(
+                        pid,
+                        PidTrafficSample {
+                            down_bps,
+                            up_bps,
+                            down_delta_bytes: 0,
+                            up_delta_bytes: 0,
+                        },
+                    );
+                }
             }
         } else {
             *prev_guard = Some((now, current_map));
@@ -280,6 +325,18 @@ mod tests {
         assert_eq!(sample.up_delta_bytes, 1_000);
         assert!(sample.down_bps > 1_500 && sample.down_bps <= 2_200);
         assert!(sample.up_bps > 700 && sample.up_bps <= 1_100);
+
+        // Rapid follow-up call with dt < 0.25s must preserve previous rate with 0 delta bytes
+        let rapid = mgr.compute_etw_rates(&[PidByteCounter {
+            pid: 555,
+            rx_bytes: 3_100,
+            tx_bytes: 1_550,
+        }]);
+        let rapid_sample = rapid.get(&555).expect("PID 555 preserved sample");
+        assert_eq!(rapid_sample.down_bps, sample.down_bps);
+        assert_eq!(rapid_sample.up_bps, sample.up_bps);
+        assert_eq!(rapid_sample.down_delta_bytes, 0);
+        assert_eq!(rapid_sample.up_delta_bytes, 0);
 
         // Simulate counter reset (smaller counter values) -> must saturate cleanly to 0
         {
